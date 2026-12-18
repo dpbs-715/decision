@@ -1,0 +1,21 @@
+schema_version: '1'
+name: issue-triage
+version: '1.0.0'
+judgments:
+  slow: { type: probability, question: Is a slow response reported? }
+  layer: { type: choice, options: [client, server], question: Which layer is affected? }
+  exposure: { type: probability, question: Is there a risk of data exposure? }
+decision:
+  mode: multiple
+  rules:
+    - label: performance
+      when: { slow: { accept: { gte: 0.7 } } }
+    - label: backend
+      when:
+        not: { layer: { accept: { eq: client } } }
+    - label: security
+      when: { exposure: { accept: { gte: 0.7 }, reject: { lte: 0.3 } } }
+output:
+  sort: [{ field: slow, order: desc }]
+  limits:
+    performance: { accepted: 1 }

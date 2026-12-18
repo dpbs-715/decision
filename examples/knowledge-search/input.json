@@ -1,0 +1,23 @@
+{
+  "context": { "query": "How do I prevent overselling inventory?" },
+  "items": [
+    {
+      "id": "transactions",
+      "title": "Transaction isolation",
+      "summary": "Compares isolation levels for concurrent reads and writes.",
+      "path": "notes/transactions.md"
+    },
+    {
+      "id": "branches",
+      "title": "Git branches",
+      "summary": "Explains how to create and merge branches.",
+      "path": "notes/branches.md"
+    },
+    {
+      "id": "stock",
+      "title": "Atomic stock updates",
+      "summary": "Decrement stock only if the requested quantity is still available, in a single update.",
+      "path": "notes/stock.md"
+    }
+  ]
+}

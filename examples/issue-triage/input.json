@@ -1,0 +1,10 @@
+{
+  "items": [
+    {
+      "id": "issue-1",
+      "title": "Slow search responses",
+      "summary": "The search API takes eight seconds to respond, but results eventually appear.",
+      "path": "issues/1.md"
+    }
+  ]
+}

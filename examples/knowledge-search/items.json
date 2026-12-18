@@ -1,0 +1,5 @@
+[
+  { "id": "transaction-isolation", "judgments": { "relevance": 0.63 } },
+  { "id": "git-branches", "judgments": { "relevance": 0.12 } },
+  { "id": "atomic-stock-updates", "judgments": { "relevance": 0.97 } }
+]

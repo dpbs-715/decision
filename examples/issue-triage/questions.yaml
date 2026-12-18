@@ -1,0 +1,23 @@
+input:
+  item:
+    title: string
+    summary: string
+judgments:
+  slow:
+    type: probability
+    state: { title: item.title, summary: item.summary }
+    question: Does the report describe a slow response?
+  layer:
+    type: choice
+    state: { title: item.title, summary: item.summary }
+    question: Which layer does the report identify as the source of the issue?
+    options: [client, server, unknown]
+  impact:
+    type: score
+    state: { summary: item.summary }
+    question: How much does this issue disrupt the user's work?
+    scale: { min: 1, max: 3 }
+    levels:
+      - The user completes the task without a noticeable delay.
+      - The task takes longer but can be completed.
+      - The user cannot complete the task.

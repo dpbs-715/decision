@@ -1,0 +1,5 @@
+[
+  { "id": "guide", "judgments": { "clarity": 4, "coverage": 5, "examples": 3, "style": 4, "audience": "public", "risk": 0.1 } },
+  { "id": "draft", "judgments": { "clarity": 4, "coverage": 5, "examples": 3, "style": null, "audience": "public", "risk": 0.5 } },
+  { "id": "handbook", "judgments": { "clarity": 5, "coverage": 4, "examples": 5, "style": 5, "audience": "internal", "risk": 0.8 } }
+]

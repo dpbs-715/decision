@@ -1,0 +1,16 @@
+cases:
+  - name: Preserve simultaneous matches and uncertainty
+    judgments: { slow: 0.9, layer: server, exposure: 0.5 }
+    expect:
+      decision:
+        labels: { performance: accepted, backend: accepted, security: uncertain }
+      rule_hits: [0, 1]
+  - name: Limit one label without removing another match
+    items:
+      - { id: A, judgments: { slow: 0.8, layer: server, exposure: 0.5 } }
+      - { id: B, judgments: { slow: 0.9, layer: server, exposure: 0.1 } }
+    expect:
+      multiple:
+        performance: { accepted: [{ id: B }] }
+        backend: { accepted: [{ id: B, rank: 1 }, { id: A, rank: 2 }] }
+        security: { uncertain: [{ id: A }], rejected: [{ id: B }] }

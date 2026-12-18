@@ -1,0 +1,4 @@
+labels:
+  performance: Does the report describe a slow response or excessive resource use?
+  backend: Does the report identify a server-side component as the source of the issue?
+  security: Does the report describe unauthorized access or disclosure of sensitive data?

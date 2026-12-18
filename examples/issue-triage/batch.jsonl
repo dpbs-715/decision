@@ -1,0 +1,3 @@
+{"id":"issue-1","title":"Slow search responses","summary":"The search API takes eight seconds to respond."}
+{"id":"issue-2","title":"Change a label","summary":"The settings page needs a clearer label for the export button."}
+{"id":"issue-3","title":"Checkout stalls","summary":"Every checkout now takes over a minute to complete."}

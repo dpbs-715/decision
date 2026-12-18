@@ -1,0 +1,53 @@
+schema_version: '1'
+name: document-review
+version: '1.0.0'
+judgments:
+  clarity:
+    type: score
+    scale: { min: 1, max: 5 }
+    question: How clear is the explanation?
+  coverage:
+    type: score
+    scale: { min: 1, max: 5 }
+    question: How complete is the guide?
+  examples:
+    type: score
+    scale: { min: 1, max: 5 }
+    question: How useful are the examples?
+  style:
+    type: score
+    scale: { min: 1, max: 5 }
+    question: How consistent is the style?
+  audience:
+    type: choice
+    options: [public, internal]
+    question: Which audience is this guide written for?
+  risk:
+    type: probability
+    question: Does the guide contain sensitive information?
+metrics:
+  quality:
+    op: weighted_average
+    inputs:
+      - { field: clarity, weight: 40 }
+      - { field: coverage, weight: 30 }
+      - { field: examples, weight: 20 }
+      - { field: style, weight: 10 }
+    missing: { policy: ignore, min_coverage: 0.8 }
+decision:
+  mode: single
+  default: revise
+  rules:
+    - label: review
+      priority: 10
+      when:
+        risk: { accept: { gte: 0.7 }, reject: { lte: 0.3 } }
+    - label: publish
+      when:
+        all:
+          - audience: { accept: { eq: public } }
+          - quality: { accept: { gte: 4 } }
+output:
+  sort: [{ field: quality, order: desc }]
+  limits:
+    matched: { publish: 5 }

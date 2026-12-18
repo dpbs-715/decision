@@ -1,0 +1,33 @@
+schema_version: '1'
+name: knowledge-search
+version: '1.0.0'
+input:
+  context:
+    query: string
+  item:
+    title: string
+    summary: string
+judgments:
+  relevance:
+    type: probability
+    state:
+      question: context.query
+      title: item.title
+      summary: item.summary
+    question: Does this note help answer the user's question?
+    criteria:
+      'true': The note gives a directly useful explanation or procedure.
+      'false': The note shares keywords but addresses a different problem.
+decision:
+  mode: boolean
+  when:
+    relevance:
+      accept: { gte: 0.70 }
+      reject: { lte: 0.30 }
+output:
+  sort:
+    - { field: relevance, order: desc }
+  limits:
+    accepted: 2
+    uncertain: 2
+    rejected: 0

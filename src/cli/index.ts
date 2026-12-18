@@ -1,0 +1,102 @@
+#!/usr/bin/env node
+import { failure } from '../core/result.ts';
+import { offline } from './offline.ts';
+import { recipeCommand } from './recipes.ts';
+import { isLiveCommand, live } from './live.ts';
+import { authCommand, profileCommand } from './settings.ts';
+
+const usage = `Usage:
+  decision simulate <recipe> --input <file|->
+  decision test <recipe> [--cases <file|->]
+  decision replay <evidence.jsonl> [--recipe <recipe>] [--allow-partial]
+
+Recipe registry:
+  decision recipe add <path> [--name <alias>] [--scope project|global] [--mode link|copy] [--include-tests]
+  decision recipe update <name> <path> [--mode link|copy] [--include-tests]
+  decision recipe list [--scope project|global]
+  decision recipe show|validate <recipe>
+  decision recipe remove <name>
+
+User settings:
+  decision auth add|update <alias> [--stdin | --from-env | --from-env-file]
+  decision auth list
+  decision auth remove <alias>
+  decision profile add <name> --model <id> [--auth <source>] [--limit-fields <paths>]
+  decision profile update <name> [--model <id>] [--auth <source>] [--limit-fields <paths>]
+  decision profile list|current
+  decision profile show|use|remove <name>
+
+Model commands require --input <file|-> and --preview or --execute.
+Select --model <id>, --profile <name>, or a user-approved project or global default:
+  decision run <recipe>
+  decision ask <questions-file>
+  decision check <question> [--yes <criterion> --no <criterion>]
+  decision choose <question> --options <names> [--exists <question>]
+  decision score <question> --level <lowest> --level <next> ...
+  decision classify --labels <names>
+  decision rank <query>
+
+Use a JSON or YAML file, ./directory, or a registered name (project:name or global:name).
+--project <root> selects an existing project with a .decision directory.
+Project registrations default to link; --scope global defaults to copy.
+For directories, test reads the companion tests file unless --cases is given.
+Use - to read JSON or YAML input or test cases from stdin (up to 32 MiB).
+Shortcuts accept strings, .txt or .jsonl files, records, or homogeneous arrays. Authorize item.text
+for strings. Structured items require --fields; ask and run use their state bindings.
+
+Only --execute can call TypeSafe. A credential never grants permission to send fields.
+  --profile <name>       Select a named model and credential source
+  --auth <source>        With --model: env (default), env-file (~/.decision/.env), or a system alias
+  --fields <names>       Select comma-separated text fields for structured shortcuts
+  --criteria <file>      JSON/YAML criteria instead of inline criteria (check, choose, score, classify)
+  --threshold <number>   Accept at or above this value (check, score, classify, rank)
+  --accept <n> --reject <n>  Inclusive upper and lower cutoffs instead of --threshold
+  --allow-fields <paths> Comma-separated permissions, e.g. context.query,item.title
+  --id-field <name>      Local unique string ID (never sent)
+  --return-fields <names>  Local scalar fields to attach to results
+  --record <file>        Exclusively create a JSONL evidence file before execution
+  --record-dir <dir>     Generate a unique file in an existing directory instead
+  --best-effort          Return successful items if some fail
+  --concurrency <n>      Concurrent items, 1–32 (default: 1)
+  --rate-limit <n>       Requests per second, including retries
+  --timeout <duration>   Per-attempt timeout, e.g. 500ms or 10s (default: 10s)
+  --deadline <duration>  Total execution budget including waits, e.g. 2m
+  --format <format>      json (default), table, text; model execution also supports jsonl
+  --stream               Emit JSONL items early; requires --best-effort --format jsonl
+  --order <order>        Stream in completion order (default) or input order
+  --retries <0|1|2>      Extra attempts for safe failures only (default: 2)`;
+
+async function dispatch(args: string[]) {
+  if (args[0] === 'recipe') return recipeCommand(args.slice(1));
+  if (args[0] === 'auth') return authCommand(args.slice(1));
+  if (args[0] === 'profile') return profileCommand(args.slice(1));
+  return isLiveCommand(args[0]) ? live(args) : offline(args);
+}
+
+// A closed pipe also emits an error event after the write callback rejects.
+process.stdout.on('error', () => { process.exitCode = 1; });
+const args = process.argv.slice(2);
+if (args.includes('--help') || args.includes('-h')) {
+  console.log(usage);
+} else {
+  try {
+    const response = await dispatch(args);
+    const result = 'formatted' in response ? response.result : response;
+    console.log('formatted' in response ? response.formatted : JSON.stringify(result));
+    if (result.status === 'failed') {
+      const { code } = result.error;
+      if (code === 'CANCELLED') process.exitCode = 130;
+      else if (['NOT_AUTHORIZED', 'MISSING_CREDENTIAL', 'ACCESS_DENIED', 'UNSAFE_CREDENTIAL_FILE',
+        'SECURE_STORE_UNAVAILABLE', 'INVALID_CREDENTIAL'].includes(code)) process.exitCode = 4;
+      else if ('execution' in result || ['CONFIG_WRITE_FAILED', 'CREDENTIAL_INDEX_FAILED', 'CREDENTIAL_UNVERIFIED'].includes(code)) {
+        process.exitCode = 1;
+      } else process.exitCode = 2;
+    } else if (result.status === 'timed_out') process.exitCode = 5;
+    else if (result.status === 'cancelled') process.exitCode = 130;
+    else if (result.status === 'partial') process.exitCode = 3;
+    else if ('failed' in result && result.failed > 0) process.exitCode = 1;
+  } catch {
+    console.log(JSON.stringify(failure('INTERNAL_ERROR', 'Unexpected command failure.')));
+    process.exitCode = 1;
+  }
+}

@@ -1,0 +1,22 @@
+cases:
+  - name: A high-quality public guide qualifies for publication
+    judgments: { clarity: 4, coverage: 5, examples: 3, style: 4, audience: public, risk: 0.1 }
+    expect:
+      metrics: { quality: { value: 4.1, coverage: 1, missing: [] } }
+      decision: { status: matched, label: publish }
+      rule_hits: [1]
+  - name: A potential risk blocks automatic publication
+    judgments: { clarity: 4, coverage: 5, examples: 3, style: null, audience: public, risk: 0.5 }
+    tolerance: 0.0001
+    expect:
+      metrics: { quality: { value: 4.1111, coverage: 0.9, missing: [style] } }
+      decision: { status: uncertain }
+  - name: Insufficient coverage cannot be treated as low quality
+    judgments: { clarity: null, coverage: 5, examples: 3, style: 4, audience: public, risk: 0.1 }
+    expect: { error: { code: UNAVAILABLE_VALUE } }
+  - name: A selected option must exist
+    judgments: { clarity: 4, coverage: 5, examples: 3, style: 4, audience: secret, risk: 0.1 }
+    expect: { error: { code: INVALID_CHOICE } }
+  - name: Preserve the scale
+    judgments: { clarity: 6, coverage: 5, examples: 3, style: 4, audience: public, risk: 0.1 }
+    expect: { error: { code: INVALID_SCORE } }

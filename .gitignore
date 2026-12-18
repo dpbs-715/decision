@@ -1,5 +1,12 @@
-# Local development documents
-/docs/
+# Keep development notes local; publish only the Chinese README.
+/docs/*
+!/docs/README.zh-CN.md
+
+# Local execution evidence and credentials
+/records/
+.env
+.env.*
+!.env.example
 
 # IDE and macOS
 .idea/

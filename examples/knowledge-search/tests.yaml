@@ -1,0 +1,25 @@
+cases:
+  - name: Accept the upper boundary
+    judgments: { relevance: 0.70 }
+    expect: { decision: accepted }
+  - name: Keep the middle ground
+    judgments: { relevance: 0.63 }
+    expect: { decision: uncertain }
+  - name: Reject the lower boundary even when rejected notes are hidden
+    judgments: { relevance: 0.30 }
+    expect: { decision: rejected }
+  - name: Sort within each group before applying limits
+    items:
+      - { id: A, judgments: { relevance: 0.80 } }
+      - { id: B, judgments: { relevance: 0.63 } }
+      - { id: C, judgments: { relevance: 0.12 } }
+      - { id: D, judgments: { relevance: 0.97 } }
+    expect:
+      total: 4
+      groups:
+        accepted: [{ id: D, rank: 1 }, { id: A, rank: 2 }]
+        uncertain: [{ id: B }]
+        rejected: []
+  - name: Never treat an invalid probability as a rejection
+    judgments: { relevance: -0.10 }
+    expect: { error: { code: INVALID_PROBABILITY } }

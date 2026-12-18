@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:decision:recipe:1",
+  "title": "Decision offline recipe",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "name", "version", "judgments"],
+  "properties": {
+    "schema_version": { "const": "1" },
+    "name": { "$ref": "#/$defs/text" },
+    "version": { "$ref": "#/$defs/text" },
+    "description": { "$ref": "#/$defs/text" },
+    "input": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "context": { "$ref": "#/$defs/fields" },
+        "item": { "$ref": "#/$defs/fields" }
+      }
+    },
+    "judgments": {
+      "type": "object", "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/judgment" }
+    },
+    "metrics": {
+      "type": "object", "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/metric" }
+    },
+    "decision": {
+      "type": "object", "required": ["mode"], "additionalProperties": false,
+      "properties": {
+        "mode": { "enum": ["boolean", "single", "multiple"] },
+        "when": { "$ref": "#/$defs/condition" },
+        "default": { "$ref": "#/$defs/name" },
+        "rules": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["label", "when"], "additionalProperties": false,
+            "properties": {
+              "label": { "$ref": "#/$defs/name" },
+              "priority": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "when": { "$ref": "#/$defs/condition" }
+            }
+          }
+        }
+      },
+      "oneOf": [
+        { "properties": { "mode": { "const": "boolean" }, "rules": false, "default": false }, "required": ["when"] },
+        { "properties": { "mode": { "const": "single" }, "when": false }, "required": ["rules"] },
+        { "properties": { "mode": { "const": "multiple" }, "when": false, "default": false }, "required": ["rules"] }
+      ]
+    },
+    "output": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "sort": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["field", "order"],
+            "properties": {
+              "field": { "$ref": "#/$defs/name" },
+              "order": { "enum": ["asc", "desc"] }
+            }
+          }
+        },
+        "limits": {
+          "type": "object", "propertyNames": { "$ref": "#/$defs/name" },
+          "additionalProperties": {
+            "anyOf": [
+              { "$ref": "#/$defs/limit" },
+              { "type": "object", "additionalProperties": { "$ref": "#/$defs/limit" } }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$" },
+    "limit": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "fields": {
+      "type": "object", "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "enum": ["string", "number", "boolean"] }
+    },
+    "judgment": {
+      "type": "object", "additionalProperties": false, "required": ["type", "question"],
+      "properties": {
+        "type": { "enum": ["probability", "choice", "score"] },
+        "question": { "$ref": "#/$defs/text" },
+        "state": {
+          "type": "object", "propertyNames": { "$ref": "#/$defs/name" },
+          "additionalProperties": { "type": "string", "pattern": "^(context|item)\\.[A-Za-z_][A-Za-z0-9_-]*$" }
+        },
+        "criteria": {
+          "type": "object", "additionalProperties": false, "required": ["true", "false"],
+          "properties": { "true": { "$ref": "#/$defs/text" }, "false": { "$ref": "#/$defs/text" } }
+        },
+        "options": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/text" } },
+        "levels": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/text" } },
+        "scale": {
+          "type": "object", "additionalProperties": false, "required": ["min", "max"],
+          "properties": { "min": { "type": "number" }, "max": { "type": "number" } }
+        }
+      },
+      "oneOf": [
+        { "properties": { "type": { "const": "probability" }, "options": false, "scale": false, "levels": false } },
+        { "properties": { "type": { "const": "choice" }, "scale": false, "criteria": false, "levels": false }, "required": ["options"] },
+        { "properties": { "type": { "const": "score" }, "options": false, "criteria": false }, "required": ["scale"] }
+      ]
+    },
+    "metric": {
+      "type": "object", "required": ["op"], "additionalProperties": false,
+      "properties": {
+        "op": { "enum": ["sum", "average", "weighted_average", "min", "max", "count", "ratio"] },
+        "inputs": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["field"],
+            "properties": {
+              "field": { "$ref": "#/$defs/name" },
+              "weight": { "type": "number", "minimum": 0 },
+              "normalize": { "enum": ["min_max", "divide_by_max"] }
+            }
+          }
+        },
+        "conditions": { "$ref": "#/$defs/conditions" },
+        "missing": {
+          "type": "object", "additionalProperties": false, "required": ["policy", "min_coverage"],
+          "properties": {
+            "policy": { "const": "ignore" },
+            "min_coverage": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
+        }
+      },
+      "if": { "properties": { "op": { "enum": ["count", "ratio"] } } },
+      "then": { "required": ["conditions"], "properties": { "inputs": false } },
+      "else": { "required": ["inputs"], "properties": { "conditions": false } }
+    },
+    "conditions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } },
+    "condition": {
+      "type": "object", "minProperties": 1, "maxProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "properties": {
+        "all": { "anyOf": [{ "$ref": "#/$defs/conditions" }, { "$ref": "#/$defs/threshold" }] },
+        "any": { "anyOf": [{ "$ref": "#/$defs/conditions" }, { "$ref": "#/$defs/threshold" }] },
+        "not": { "anyOf": [{ "$ref": "#/$defs/condition" }, { "$ref": "#/$defs/threshold" }] }
+      },
+      "additionalProperties": { "$ref": "#/$defs/threshold" }
+    },
+    "threshold": {
+      "type": "object", "additionalProperties": false, "required": ["accept"],
+      "properties": {
+        "accept": { "$ref": "#/$defs/comparison" },
+        "reject": { "$ref": "#/$defs/comparison" }
+      }
+    },
+    "comparison": {
+      "type": "object", "minProperties": 1, "maxProperties": 1, "additionalProperties": false,
+      "properties": {
+        "eq": { "anyOf": [{ "type": "number" }, { "type": "string" }] },
+        "ne": { "anyOf": [{ "type": "number" }, { "type": "string" }] },
+        "lt": { "type": "number" }, "lte": { "type": "number" },
+        "gt": { "type": "number" }, "gte": { "type": "number" },
+        "between": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } }
+      }
+    }
+  }
+}
