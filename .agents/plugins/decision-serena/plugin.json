@@ -1,0 +1,6 @@
+{
+  "name": "decision-serena",
+  "displayName": "Decision Serena",
+  "version": "1.0.0",
+  "description": "Symbol lookup, reference navigation, and code editing for Decision's TypeScript and JavaScript sources via Serena MCP."
+}

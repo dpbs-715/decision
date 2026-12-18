@@ -1,0 +1,16 @@
+# Local development documents
+/docs/
+
+# IDE and macOS
+.idea/
+.DS_Store
+
+# Dependencies and build output
+node_modules/
+/dist/
+/coverage/
+*.tsbuildinfo
+
+# Serena: share project.yml; keep machine state and memories local
+/.serena/*
+!/.serena/project.yml

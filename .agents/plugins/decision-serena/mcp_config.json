@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "decision-serena": {
+      "command": "/bin/sh",
+      "args": [
+        "-c",
+        "export PATH=\"$HOME/.local/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}\"; if [ -n \"${PLUGIN_ROOT:-}\" ] && [ -f \"$PLUGIN_ROOT/../../../.serena/project.yml\" ]; then cd \"$PLUGIN_ROOT/../../..\" || exit 1; elif [ ! -f .serena/project.yml ] && [ -f ../../../.serena/project.yml ]; then cd ../../.. || exit 1; fi; exec serena start-mcp-server --project-from-cwd --context antigravity --language-backend LSP --agent-interface tools --enable-web-dashboard false --enable-gui-log-window false"
+      ],
+      "cwd": "."
+    }
+  }
+}

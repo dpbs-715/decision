@@ -1,0 +1,10 @@
+# Codex passes env values literally; expand the local executable path at launch.
+[mcp_servers.serena]
+command = "/bin/sh"
+args = [
+  "-c",
+  'export PATH="$HOME/.local/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"; exec serena start-mcp-server --project-from-cwd --context codex --language-backend LSP --agent-interface tools --enable-web-dashboard false --enable-gui-log-window false'
+]
+env_vars = ["HOME", "PATH"]
+startup_timeout_sec = 120
+tool_timeout_sec = 120

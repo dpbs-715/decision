@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "serena": {
+      "command": "serena",
+      "args": [
+        "start-mcp-server",
+        "--project-from-cwd",
+        "--context", "agent",
+        "--language-backend", "LSP",
+        "--agent-interface", "tools",
+        "--enable-web-dashboard", "false",
+        "--enable-gui-log-window", "false"
+      ],
+      "cwd": ".",
+      "env": {
+        "PATH": "${HOME}/.local/bin:${PATH}"
+      },
+      "description": "Symbol lookup, reference navigation, and code editing for Decision's TypeScript and JavaScript sources.",
+      "lifecycle": "lazy-keep-alive",
+      "requestTimeoutMs": 120000,
+      "directTools": true
+    }
+  }
+}
