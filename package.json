@@ -1,6 +1,6 @@
 {
   "name": "@decision-cli/decision",
-  "version": "0.3.0-beta.1",
+  "version": "1.0.0",
   "description": "A CLI and TypeScript SDK for testing, running, and replaying model judgments with local decision rules.",
   "repository": {
     "type": "git",
@@ -8,7 +8,7 @@
   },
   "publishConfig": {
     "access": "public",
-    "tag": "beta",
+    "tag": "latest",
     "registry": "https://registry.npmjs.org/"
   },
   "files": [

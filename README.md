@@ -6,21 +6,21 @@ Decision helps developers and AI agents turn model judgments into decisions they
 
 **The model makes a judgment. Your rules decide what it means. Your application takes action.** Start with a single question, then save the criteria and rules you trust in a reusable **Recipe**.
 
-> **v0.3 beta.** The CLI and SDK support [TypeSafe Jev](https://docs.typesafe.ai/) text judgments. `--preview`, `simulate`, `test`, and `replay` work offline. The knowledge-search example has been verified against `jev-1.16.0` with synthetic notes. This checks the probability request and response path, not retrieval accuracy.
+> **Decision 1.0.** The CLI and SDK support [TypeSafe Jev](https://docs.typesafe.ai/) text judgments and experimental image inputs. `--preview`, `simulate`, `test`, `replay`, `eval score`, and `eval compare` work offline.
 
 ## Install
 
 Use Node.js 24 or newer. Install the CLI globally and preview a request without an API key:
 
 ```sh
-npm install -g @decision-cli/decision@beta
+npm install -g @decision-cli/decision
 decision --help
 printf '%s\n' '"The search API takes eight seconds."' | \
   decision check 'Is the response slow?' --input - --preview \
     --model jev-1.16.0 --allow-fields item.text
 ```
 
-For the SDK, install `npm install @decision-cli/decision@beta` in your project. The examples below that use `pnpm -s decision` or `examples/` assume a source checkout. With the global CLI, use `decision` directly and provide your own files.
+For the SDK, install `npm install @decision-cli/decision` in your project. The examples below that use `pnpm -s decision` or `examples/` assume a source checkout. With the global CLI, use `decision` directly and provide your own files.
 
 ## Try it offline
 
@@ -61,7 +61,7 @@ The [Recipe](./examples/knowledge-search/recipe.yaml) sets `rejected: 0`, so the
 
 ### Read results in the terminal
 
-The source checkout adds `--format table` and `--format text` for `simulate`, `test`, `replay`, and the seven model commands, including previews. These formats are not in `0.3.0-beta.0`. JSON remains the default. Only JSONL supports `--stream`.
+Use `--format table` or `--format text` with `simulate`, `test`, `replay`, `eval`, and the seven model commands, including previews. JSON remains the default. Only JSONL supports `--stream`.
 
 ```sh
 pnpm -s decision simulate examples/knowledge-search --input examples/knowledge-search/items.json --format table
@@ -72,7 +72,7 @@ The table shows original indices, group ranks, judgments, and decisions. Text us
 
 ### Register a Recipe by name
 
-This feature is in the source checkout, not in `0.3.0-beta.0`. From the repository root, create a project marker explicitly, then register the sample directory:
+From the repository root, create a project marker explicitly, then register the sample directory:
 
 ```sh
 mkdir -p .decision
@@ -201,7 +201,7 @@ pnpm -s decision run examples/knowledge-search --preview \
 ```
 
 - Choose `--profile <name>` or `--model <id> [--auth <source>]` to override the default for one invocation. Otherwise the CLI uses a user-approved project default, then the global default selected by `profile use`. Preview does not read or verify a key.
-- In the source checkout, `~/.decision/projects.json` can bind a canonical project root to a profile and field ceiling: `{"/path/to/project":{"profile":"work","allowedFields":["item.title"]}}`. Repository files cannot select credentials or widen access. `Client.fromProfile(undefined, { project: '/path/to/project' })` opts into this binding.
+- `~/.decision/projects.json` can bind a canonical project root to a profile and field ceiling: `{"/path/to/project":{"profile":"work","allowedFields":["item.title"]}}`. Repository files cannot select credentials or widen access. `Client.fromProfile(undefined, { project: '/path/to/project' })` opts into this binding.
 - `profile list`, `show`, `update`, and `remove` manage `~/.decision/profiles.json`. Removing the default clears the selection. Profiles store references, not API keys.
 - `auth add` and `auth update` also accept `--stdin`, `--from-env`, or `--from-env-file` instead of a prompt. Importing does not remove the original. Never put a key in a CLI argument. `auth list` reads only the alias index. `auth remove <alias>` rejects aliases still in use.
 - To limit outbound fields for all CLI invocations, set `~/.decision/permissions.json` to an object such as `{"allowedFields":["context.query","item.title","item.summary"]}`. `profile add` and `update` accept `--limit-fields` to restrict the profile further. Each call still needs `--allow-fields`.
@@ -271,7 +271,7 @@ if (plan.status === 'success') console.log(plan.requests.length); // 1
 
 All model methods accept `concurrency`, `rateLimit`, `timeoutMs`, `deadlineMs`, and an `AbortSignal` in `signal`. With `mode: 'best-effort'`, use an async `onItem` callback and optional `order: 'input'` to consume results as they arrive. The SDK also returns the aggregate result. `replay(path, recipe, { allowPartial: true })` enables partial replay.
 
-### Use a custom provider (source checkout)
+### Use a custom provider
 
 Pass a trusted `Provider` directly to `new Client({ model, provider })`. The [offline example](./examples/custom-provider.ts) uses synthetic answers and requires neither an API key nor a network connection:
 
@@ -283,7 +283,7 @@ A provider declares `name`, `models`, `capabilities` (`probability`, `choice`, `
 
 Only return `TEMPORARY_FAILURE` when retrying is known to be safe. Return `EXECUTION_UNKNOWN` if the request may have run. The runtime owns retries and cancellation. The provider owns its credentials and transport; do not combine it with `apiKey` or `fetch`. Previews show the adapter input with image bytes replaced by metadata, not its downstream HTTP request. Replay uses recorded judgments without executing adapter code. Neither the CLI nor Recipe files load plugins.
 
-## Evaluate a Recipe (v0.4 source preview)
+## Evaluate a Recipe
 
 `eval` can generate predictions, score them and compare them with a baseline in one operation. Use `eval run` to generate predictions and evidence separately, for example when the environment running the model must not have access to reference answers.
 
@@ -344,7 +344,7 @@ Both versions score **50% on Hit@1**. The candidate fixes `stock` but breaks `gi
 
 The SDK exports `scorePredictions(predictions, gold, options?)`, `scoreDataset(dataset, predictions, gold?, options?)`, `inputFingerprint(input)` and `compareReports(baseline, current, gates?)`. These functions work on objects. Store the JSON score report, not a rendered table, for comparison.
 
-## Compare images (v0.5 source preview)
+## Compare images (experimental)
 
 [Layout review](./examples/layout-review/recipe.yaml) compares a shared reference with one screenshot at a time. Generate two synthetic panels in memory and inspect the planned requests **without sending them**, then test the decision thresholds with simulated answers:
 
@@ -375,7 +375,7 @@ SDK options are `imageFields`, `allowFields`, `allowImages`, and `allowImageFile
 
 [Jev images](https://docs.typesafe.ai/images.md) are experimental. Still PNG/JPEG only, 280–1568 pixels per side, up to 16 MiB per file. Decision checks the 32 MiB request budget conservatively; the server's processed size and token count remain unverified. No resizing, downloads or Box localization. Previews show format, dimensions and byte count. Execution sends the original file bytes, which may contain metadata. Remove private information first. Evidence records judgments, not image data.
 
-## Export a Recipe offline (v0.5 source preview)
+## Export a Recipe offline
 
 ```sh
 work=$(mktemp -d)
@@ -411,7 +411,7 @@ For search, the context is the query and each item is a note. For issue triage, 
 
 ## Compatibility and exit codes
 
-This checkout is undergoing stability testing, not a 1.0 release. Check `decision --version` (or `-v`) for the installed package version. Pin an exact beta for automated consumers. A source checkout may contain changes beyond the published package; record the Git revision when testing source builds.
+Check `decision --version` (or `-v`) for the installed package version. Pin an exact version for reproducible automation. A source checkout may contain changes beyond the published package; record the Git revision when testing source builds.
 
 | Contract | Version and compatibility |
 | --- | --- |

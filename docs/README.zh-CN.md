@@ -6,21 +6,21 @@ Decision 帮助开发者和 AI Agent 把模型判断转化为可以在本地验�
 
 **模型负责判断，规则负责决策，调用方负责行动。** 你可以先问一个问题，再把验证过的判断标准和规则保存成一份可复用的 **Recipe**。
 
-> **v0.3 测试版。** CLI 和 SDK 已支持 [TypeSafe Jev](https://docs.typesafe.ai/) 文本判断。`--preview`、`simulate`、`test` 和 `replay` 都可以离线使用。已使用合成笔记和 `jev-1.16.0` 在线验证知识检索示例的概率请求与响应流程。这不代表检索准确率已经过评估。
+> **Decision 1.0。** CLI 和 SDK 支持 [TypeSafe Jev](https://docs.typesafe.ai/) 文本判断和实验性图片输入。`--preview`、`simulate`、`test`、`replay`、`eval score` 和 `eval compare` 都可以离线使用。
 
 ## 安装
 
 需要 Node.js 24 或更高版本。全局安装 CLI 后，可以不配置 API Key 直接预览请求：
 
 ```sh
-npm install -g @decision-cli/decision@beta
+npm install -g @decision-cli/decision
 decision --help
 printf '%s\n' '"The search API takes eight seconds."' | \
   decision check 'Is the response slow?' --input - --preview \
     --model jev-1.16.0 --allow-fields item.text
 ```
 
-使用 SDK 时，在项目内执行 `npm install @decision-cli/decision@beta`。下文使用 `pnpm -s decision` 或 `examples/` 的示例需要源码仓库。全局安装后可直接执行 `decision`，并指定自己的文件。
+使用 SDK 时，在项目内执行 `npm install @decision-cli/decision`。下文使用 `pnpm -s decision` 或 `examples/` 的示例需要源码仓库。全局安装后可直接执行 `decision`，并指定自己的文件。
 
 ## 离线试用
 
@@ -61,7 +61,7 @@ pnpm -s decision test examples/knowledge-search
 
 ### 在终端阅读结果
 
-源码版的 `simulate`、`test`、`replay` 和七个模型命令（包括预览）支持 `--format table` 与 `--format text`。这两种格式未包含在 `0.3.0-beta.0` 中。默认仍输出 JSON，只有 JSONL 支持 `--stream`。
+`simulate`、`test`、`replay`、`eval` 和七个模型命令（包括预览）支持 `--format table` 与 `--format text`。默认仍输出 JSON，只有 JSONL 支持 `--stream`。
 
 ```sh
 pnpm -s decision simulate examples/knowledge-search --input examples/knowledge-search/items.json --format table
@@ -72,7 +72,7 @@ pnpm -s decision test examples/document-review --format text
 
 ### 按名称注册 Recipe
 
-此功能已在源码中实现，尚未包含在 `0.3.0-beta.0` 中。在仓库根目录显式创建项目标记，再注册示例目录：
+在仓库根目录显式创建项目标记，再注册示例目录：
 
 ```sh
 mkdir -p .decision
@@ -201,7 +201,7 @@ pnpm -s decision run examples/knowledge-search --preview \
 ```
 
 - 单次调用可用 `--profile <名称>` 或 `--model <版本> [--auth <来源>]` 覆盖默认配置。两者都不传时，CLI 先使用用户批准的项目默认配置，再使用 `profile use` 设置的全局默认配置。预览不读取或验证密钥。
-- 在源码版中，可在 `~/.decision/projects.json` 中为项目的实际根目录指定 Profile 与字段上限，例如 `{"/path/to/project":{"profile":"work","allowedFields":["item.title"]}}`。仓库自身不能选择凭据或扩大权限。SDK 使用 `Client.fromProfile(undefined, { project: '/path/to/project' })` 显式加载该绑定。
+- 可在 `~/.decision/projects.json` 中为项目的实际根目录指定 Profile 与字段上限，例如 `{"/path/to/project":{"profile":"work","allowedFields":["item.title"]}}`。仓库自身不能选择凭据或扩大权限。SDK 使用 `Client.fromProfile(undefined, { project: '/path/to/project' })` 显式加载该绑定。
 - `profile list`、`show`、`update`、`remove` 管理 `~/.decision/profiles.json`。删除当前默认 Profile 会清空默认选择。Profile 只保存引用，不保存 API Key。
 - `auth add` 和 `auth update` 除了隐藏输入，还支持 `--stdin`、`--from-env`、`--from-env-file`。导入不会删除原文件。不要把密钥写入命令行参数。`auth list` 只读取别名索引，`auth remove <别名>` 拒绝删除仍被引用的凭据。
 - 要限制所有 CLI 调用可发送的字段，可在 `~/.decision/permissions.json` 中写入 `{"allowedFields":["context.query","item.title","item.summary"]}`。`profile add` 和 `update` 支持 `--limit-fields` 进一步收窄范围。每次调用仍须指定 `--allow-fields`。
@@ -271,7 +271,7 @@ if (plan.status === 'success') console.log(plan.requests.length); // 1
 
 所有模型方法都支持 `concurrency`、`rateLimit`、`timeoutMs`、`deadlineMs` 和 `signal`（传入 `AbortSignal`）。使用 `mode: 'best-effort'` 时，可以传入异步 `onItem` 回调逐项消费结果，选填 `order: 'input'` 指定输入顺序。SDK 仍会返回汇总结果。`replay(path, recipe, { allowPartial: true })` 开启部分回放。
 
-### 接入自定义 Provider（源码版）
+### 接入自定义 Provider
 
 将可信的 `Provider` 直接传给 `new Client({ model, provider })`。[离线示例](../examples/custom-provider.ts)使用合成答案，不需要 API Key 或网络：
 
@@ -283,7 +283,7 @@ Provider 声明 `name`、`models`、`capabilities`（`probability`、`choice`、
 
 仅在确认可以安全重试时返回 `TEMPORARY_FAILURE`；如果请求可能已经执行，则返回 `EXECUTION_UNKNOWN`。运行时统一控制重试和取消。Provider 自行管理凭据与传输，不能同时传 `apiKey` 或 `fetch`。预览展示交给适配器的数据，图片字节替换为元信息；它不展示适配器内部发出的 HTTP 请求。回放仅读取已有判断，不执行适配器代码。CLI 和 Recipe 文件都不加载插件。
 
-## 评估 Recipe（v0.4 源码预览）
+## 评估 Recipe
 
 `eval` 可以一次完成生成预测、评分和基准对比。需要分开执行时，用 `eval run` 单独生成预测与证据。例如，盲测时可以让模型运行环境完全拿不到标准答案。
 
@@ -344,7 +344,7 @@ pnpm -s decision eval compare "$reports/baseline.json" "$reports/candidate.json"
 
 SDK 导出 `scorePredictions(predictions, gold, options?)`、`scoreDataset(dataset, predictions, gold?, options?)`、`inputFingerprint(input)` 和 `compareReports(baseline, current, gates?)`，直接接收对象。用于对比的评分报告应保存为 JSON，而不是渲染后的表格。
 
-## 对比图片（v0.5 源码预览）
+## 对比图片（实验性功能）
 
 [布局检查示例](../examples/layout-review/recipe.yaml)将同一张参考图与每张截图分别比较。先在内存中生成两个合成面板，检查请求计划，**不发送图片**；再用模拟判断测试决策阈值：
 
@@ -375,7 +375,7 @@ SDK 对应选项为 `imageFields`、`allowFields`、`allowImages` 和 `allowImag
 
 [Jev 图片能力](https://docs.typesafe.ai/images.md)仍在实验阶段。仅支持静态 PNG/JPEG，宽高分别为 280～1568 像素，单图不超过 16 MiB。Decision 对 32 MiB 请求体上限做保守预检，无法提前核实服务端处理后的大小和 Token 数。不自动缩放、不下载远程图片、不做 Box 定位。预览只展示图片格式、尺寸和字节数。执行时发送原始文件字节，可能包含元数据，请先清除隐私信息。证据只记录判断，不保存图片内容。
 
-## 离线导出 Recipe（v0.5 源码预览）
+## 离线导出 Recipe
 
 ```sh
 work=$(mktemp -d)
@@ -411,7 +411,7 @@ SDK 使用 `exportRecipe({ command: 'check', question: 'Does the issue describe 
 
 ## 兼容性与退出码
 
-当前源码正在进行稳定性验收，并非已发布的 1.0 版本。使用 `decision --version`（或 `-v`）查看已安装的包版本。自动化流程建议固定具体的 beta 版本。源码可能包含尚未发布的改动，测试源码构建时请同时记录 Git 版本。
+使用 `decision --version`（或 `-v`）查看已安装的包版本。自动化流程建议固定具体版本，便于复现结果。源码可能包含尚未发布的改动，测试源码构建时请同时记录 Git 版本。
 
 | 接口或文件 | 版本与兼容性 |
 | --- | --- |
