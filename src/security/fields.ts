@@ -1,3 +1,4 @@
+import { posix, win32 } from 'node:path';
 import { validateId } from '../core/engine.ts';
 import { failure, type Failure } from '../core/result.ts';
 import type { Origin, Value } from '../core/types.ts';
@@ -6,6 +7,15 @@ import type { InputRow, RunInput, RunOptions } from '../runtime/types.ts';
 const namePattern = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 const localOnly = new Set(['expected', 'gold', 'credentials', 'credential', 'password', 'secret', 'apikey', 'token',
   'authorization', 'accesstoken', 'refreshtoken', 'typesafeapikey', 'prototype', 'constructor', 'proto']);
+
+// Reject common encoded image payloads on text-only paths. Ordinary paths and URLs stay inert text.
+export function encodedImage(value: unknown) {
+  return typeof value === 'string' && /data:image\/[a-z\d.+-]+[;,]|iVBORw0KGgo|\/9j\/[a-z\d+/]{8}/i.test(value);
+}
+
+export function unsafeId(id: string, recording: boolean) {
+  return encodedImage(id) || (recording && (posix.isAbsolute(id) || win32.isAbsolute(id)));
+}
 
 export function validField(name: string) {
   return typeof name === 'string' && namePattern.test(name) && !localOnly.has(name.replace(/[_-]/g, '').toLowerCase());
@@ -58,8 +68,8 @@ export function associate(items: readonly InputRow[], { idField, returnFields = 
       const fields: Record<string, Value | boolean> = {};
       for (const name of returnFields) {
         const value = own(item, name);
-        if (value !== null && typeof value !== 'string' && typeof value !== 'boolean' &&
-            !(typeof value === 'number' && Number.isFinite(value))) {
+        if (encodedImage(value) || (value !== null && typeof value !== 'string' && typeof value !== 'boolean' &&
+            !(typeof value === 'number' && Number.isFinite(value)))) {
           return failure('INVALID_INPUT', `Item ${index} requires a scalar return field "${name}".`);
         }
         fields[name] = value;

@@ -135,7 +135,7 @@ printf '%s\n' '"The search API takes eight seconds."' | \
 | `rank <查询>` | 按相关性排序的候选。除候选字段外还需授权 `context.query`。 |
 | `ask <问题文件>` | 多个有名称的判断，每项独立绑定字段，无需填写 Recipe 名称、版本或本地规则。 |
 
-前五个命令接受字符串、`.txt` 文件、结构化对象、同类型数组，或每行一个字符串或对象的 `.jsonl` 文件。标准输入使用 JSON 或 YAML，上限 32 MiB。字符串映射到 `item.text`；结构化对象需要用 `--fields` 明确选择字段，另行授权。`check`、`score`、`classify` 和 `rank` 默认不下结论，指定 `--threshold N` 或成对的 `--accept 上限 --reject 下限` 才会应用规则，两端都包含边界值。
+前五个命令接受字符串、`.txt` 文件、结构化对象、同类型数组，或每行一个字符串或对象的 `.jsonl` 文件。标准输入使用 JSON 或 YAML，上限 32 MiB。字符串映射到 `item.text`；结构化对象用 `--fields` 选择文本、`--image-fields` 选择图片，每个选中的字段还需另行授权。`check`、`score`、`classify` 和 `rank` 默认不下结论，指定 `--threshold N` 或成对的 `--accept 上限 --reject 下限` 才会应用规则，两端都包含边界值。
 
 `check`、`choose`、`score`、`classify` 可用 `--criteria <文件>` 替代内联判据。对应 JSON 或 YAML 对象分别包含 `true` 和 `false`、`options` 和可选的 `exists`、`levels`、`labels`。可用[自定义标签问题](../examples/issue-triage/labels.yaml)说明每个标签的含义。判据文件不能授予外发权限。
 
@@ -281,9 +281,41 @@ node examples/custom-provider.ts
 
 Provider 声明 `name`、`models`、`capabilities`（`probability`、`choice`、`score`）和可选的 `maxRequestBytes`。`execute(request, { signal, timeoutMs })` 收到模型名、已授权的 State 和按请求内编号组织的问题。单个概率判断可返回 `{ status: 'success', answers: { q0: { value: 0.9 } } }`。所有问题编号必须一一对应，评分直接使用 Recipe 量表。模型版本、用量、置信度和分布可选，缺失时不补造。
 
-仅在确认可以安全重试时返回 `TEMPORARY_FAILURE`；如果请求可能已经执行，则返回 `EXECUTION_UNKNOWN`。运行时统一控制重试和取消。Provider 自行管理凭据与传输，不能同时传 `apiKey` 或 `fetch`。预览展示的是交给适配器的数据，不是适配器内部发出的 HTTP 请求。回放仅读取已有判断，不执行适配器代码。CLI 和 Recipe 文件都不加载插件。
+仅在确认可以安全重试时返回 `TEMPORARY_FAILURE`；如果请求可能已经执行，则返回 `EXECUTION_UNKNOWN`。运行时统一控制重试和取消。Provider 自行管理凭据与传输，不能同时传 `apiKey` 或 `fetch`。预览展示交给适配器的数据，图片字节替换为元信息；它不展示适配器内部发出的 HTTP 请求。回放仅读取已有判断，不执行适配器代码。CLI 和 Recipe 文件都不加载插件。
 
-## 离线评估已有预测（v0.4 源码预览）
+## 评估 Recipe（v0.4 源码预览）
+
+`eval` 可以一次完成生成预测、评分和基准对比。需要分开执行时，用 `eval run` 单独生成预测与证据。例如，盲测时可以让模型运行环境完全拿不到标准答案。
+
+### 不调用模型，体验完整流程
+
+[离线示例](../examples/evaluation/offline.ts)使用固定返回结果的 SDK Provider 和合成笔记，验证流程，不代表模型准确率。先保存 JSON 报告和证据，再用 CLI 对证据重新评分，第二步不需要原来的 Provider：
+
+```sh
+work=$(mktemp -d)
+node examples/evaluation/offline.ts "$work/evidence.jsonl" > "$work/fixture.json"
+pnpm -s decision eval score --evidence "$work/evidence.jsonl" \
+  --gold examples/evaluation/gold.jsonl --format table
+```
+
+如果想检查三道题和三篇共享笔记将生成的九个请求，可以运行下面的**离线预览**：
+
+```sh
+pnpm -s decision eval examples/knowledge-search \
+  --dataset examples/evaluation/dataset.yaml --candidates examples/knowledge-search/input.json \
+  --gold examples/evaluation/gold.jsonl --model jev-1.16.0 \
+  --allow-fields context.query,item.title,item.summary --preview
+```
+
+- **执行评估**：只有在确认允许发送这些字段并愿意承担模型调用费用后，才将 `--preview` 替换为 `--execute`。加 `--baseline <报告.json>` 和 `--config <门槛.yaml>` 可同时对比。结果包含 `score`、可选的 `comparison` 和最终的 `gate`。CLI 可使用评分报告或一键评估的 JSON 报告作为基准。是否记录证据由你决定。
+- **单独生成预测**：使用 `eval run <recipe>`，沿用上面的数据集和模型选项，去掉 `--gold`，执行时必须指定 `--record <新文件.jsonl>` 或 `--record-dir <目录>`。JSON 结果包含 `predictions`。预览和单独生成预测都不使用内联答案。只有评分阶段使用 Gold，模型 State 与证据中都不包含它。
+- **离线复用**：`eval --evidence <文件>` 或 `eval --predictions <文件>` 配合 `--baseline` 可以离线评分并对比。使用评估证据时，`--recipe <recipe>` 可以修改阈值、排序和限量，不能改变判断问题。运行未完成但证据文件完整时，需显式加 `--allow-partial`。普通 `replay` 不会把多道题的排名合在一起。
+- **预测类型**：带排序的普通列表或布尔分组默认生成 `ranking`，分别使用所有对象或 `accepted` 组。候选 `id` 在每题内必须唯一。原始排名取过滤和限量之前的结果。其他题型每题一个对象：布尔、单结论和多标签规则分别生成 `decision`、`choice` 和已接受的 `labels`；无分组的单个判断生成 `choice` 或数值 `score`。可以用 `--prediction` 显式指定兼容类型，工具不会根据 Gold 选择类型。
+- **执行状态**：所有题目共用并发上限、限速和总时限。使用 `--best-effort` 时，只要某题有候选判断失败，这道题就不能计分，不会被视为空排名。执行错误、部分完成（`3`）、总超时（`5`）和取消（`130`）的退出码优先于质量验收。
+
+SDK：`client.previewEvaluation(recipe, dataset, options)`、`client.runEvaluation(recipe, dataset, { allowFields, record })` 和 `client.evaluate(recipe, dataset, { allowFields, gold, scoring, baseline })`。后两者会执行选定的 Provider。离线时，`replayEvaluation(path, recipe?, { allowPartial }?)` 返回预测，`scoreEvidence(path, gold, { recipe, dataset, scoring, allowPartial })` 返回评分报告。两个离线函数的选项对象均可省略。
+
+### 对已有预测评分与对比
 
 `eval score` 对照标准答案（Gold）为已有预测评分，不调用模型、不读取 Profile。`eval compare` 按用例 ID 对齐两份保存的 JSON 报告，检查输入、答案和指标口径是否一致。两个命令默认输出 JSON，也可以用 `--format table` 或 `--format text` 阅读结果。
 
@@ -312,12 +344,52 @@ pnpm -s decision eval compare "$reports/baseline.json" "$reports/candidate.json"
 
 SDK 导出 `scorePredictions(predictions, gold, options?)`、`scoreDataset(dataset, predictions, gold?, options?)`、`inputFingerprint(input)` 和 `compareReports(baseline, current, gates?)`，直接接收对象。用于对比的评分报告应保存为 JSON，而不是渲染后的表格。
 
-## 计划中的功能
+## 对比图片（v0.5 源码预览）
 
-| 你想做什么 | 计划提供的入口 |
+[布局检查示例](../examples/layout-review/recipe.yaml)将同一张参考图与每张截图分别比较。先在内存中生成两个合成面板，检查请求计划，**不发送图片**；再用模拟判断测试决策阈值：
+
+```sh
+node examples/layout-review/preview.ts
+pnpm -s decision test examples/layout-review --format table
+```
+
+在 Recipe 或问题文件中用 `image` 声明图片字段。快捷命令可用 `--image-fields screen` 选择图片，配合 `--fields` 选择文本；也可直接传入单张图片描述对象，对应 `item.image`。必须明确声明图片来源，普通字符串不会触发文件读取或 URL 下载。
+
+| 来源 | 输入值 |
 | --- | --- |
-| 把判断标准和决策规则导出为 YAML / JSON | `--export-recipe` |
-| 从 Recipe 生成预测并一键评估 | `eval run` · `eval` |
+| 本地文件 | `{ "type": "image", "source": "file", "path": "panel.png" }` |
+| Base64 | `{ "type": "image", "source": "base64", "data": "..." }`（标准编码，保留必要的填充） |
+| Data URL | `{ "type": "image", "source": "data-url", "data": "data:image/png;base64,..." }` |
+| SDK 内存 | `{ type: 'image', source: 'bytes', data: bytes }`（`Uint8Array`、Node `Buffer` 或 `ArrayBuffer`） |
+
+每个图片字段的路径都要**同时**列入 `--allow-fields` 和 `--allow-images`。读取本地图片还要逐个指定 `--allow-image-file`，支持绝对路径或相对于工作目录的路径。准备好自己的 `reference.png` 和 `panel.png` 后，可以这样预览：
+
+```sh
+printf '%s\n' '{"context":{"reference":{"type":"image","source":"file","path":"reference.png"}},"items":[{"screenshot":{"type":"image","source":"file","path":"panel.png"}}]}' | \
+  pnpm -s decision run examples/layout-review --input - --model jev-1.16.0 --preview \
+    --allow-fields context.reference,item.screenshot --allow-images context.reference,item.screenshot \
+    --allow-image-file reference.png --allow-image-file panel.png
+```
+
+SDK 对应选项为 `imageFields`、`allowFields`、`allowImages` 和 `allowImageFiles`。评估数据集必须内嵌图片，不接受可能指向不同内容的文件路径，以便输入指纹绑定实际内容。自定义 Provider 需通过 `imageFormats: ['png', 'jpeg']` 明确声明支持的格式，收到的是经过校验的图片字节，不是路径。
+
+[Jev 图片能力](https://docs.typesafe.ai/images.md)仍在实验阶段。仅支持静态 PNG/JPEG，宽高分别为 280～1568 像素，单图不超过 16 MiB。Decision 对 32 MiB 请求体上限做保守预检，无法提前核实服务端处理后的大小和 Token 数。不自动缩放、不下载远程图片、不做 Box 定位。预览只展示图片格式、尺寸和字节数。执行时发送原始文件字节，可能包含元数据，请先清除隐私信息。证据只记录判断，不保存图片内容。
+
+## 离线导出 Recipe（v0.5 源码预览）
+
+```sh
+work=$(mktemp -d)
+pnpm -s decision check 'Does the issue describe a delay?' --accept 0.8 --reject 0.2 \
+  --export-recipe "$work/delay.yaml"
+printf '%s\n' '{"judgments":{"probability":0.6}}' | \
+  pnpm -s decision simulate "$work/delay.yaml" --input - --format table
+```
+
+结果为 `uncertain`。七个模型命令都支持 `--export-recipe <新文件.yaml|新文件.yml|新文件.json>`，导出时**不传**输入、权限、模型或执行模式。独立判据文件的内容会内嵌到定义中，检索的实际查询替换为 `context.query`，不会覆盖已有文件。分享前仍要检查问题和判据中的自由文本，自动检查无法识别其中的所有秘密。
+
+SDK 使用 `exportRecipe({ command: 'check', question: 'Does the issue describe a delay?', options: { accept: 0.8, reject: 0.2 } })`，成功时返回已校验的 `recipe`。也可以直接传入 Recipe 或 `{ command: 'ask', questions }`。
+
+需要宿主自定义逻辑时，用 `client.runWithDecision(recipe, input, decide, options)` 显式传入可信同步函数，代替 Recipe 内的决策规则。函数收到对象序号、可选 ID、判断值和计算指标的副本，返回 `accepted`、`uncertain` 或 `rejected`。这不是沙箱，配置文件不能加载该函数。自定义决策不能导出或离线恢复，因此请求录制时会在执行前被拒绝。
 
 ## Recipe 描述什么？
 

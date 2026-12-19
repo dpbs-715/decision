@@ -1,5 +1,5 @@
 import { failure, type Failure } from './result.ts';
-import { decisions, type Decision, type Groups, type Output, type Policy, type ResultRow, type Source } from './types.ts';
+import { decisions, type Decision, type Groups, type Output, type Policy, type ResultRow, type SortKey, type Source } from './types.ts';
 
 type Project = (rows: ResultRow[]) => Output;
 type Counts = Readonly<Record<string, number>>;
@@ -14,7 +14,21 @@ function checkCounts(counts: Counts, keys: readonly string[]) {
   return Object.entries(counts).every(([key, n]) => keys.includes(key) && Number.isSafeInteger(n) && n >= 0);
 }
 
-export function compileOutput({ decision, output }: Policy, fields: ReadonlyMap<string, Source>): Project | Failure {
+export function sortRows(rows: ResultRow[], sort: readonly SortKey[]) {
+  return rows.toSorted((left, right) => {
+    for (const { field, order } of sort) {
+      const a = numberAt(left, field);
+      const b = numberAt(right, field);
+      if (a === b) continue;
+      if (a === undefined) return 1;
+      if (b === undefined) return -1;
+      return order === 'asc' ? a - b : b - a;
+    }
+    return left.index - right.index;
+  });
+}
+
+export function compileOutput({ decision, output }: Policy, fields: ReadonlyMap<string, Source>, hostDecision = false): Project | Failure {
   const { sort = [], limits = {} } = output ?? {};
   for (const { field } of sort) {
     if (!fields.has(field)) return failure('UNKNOWN_JUDGMENT', `Unknown sort field "${field}".`);
@@ -22,17 +36,7 @@ export function compileOutput({ decision, output }: Policy, fields: ReadonlyMap<
   }
   function order(rows: ResultRow[], limit?: number) {
     if (!sort.length) return rows.slice(0, limit);
-    const sorted = rows.toSorted((left, right) => {
-      for (const { field, order } of sort) {
-        const a = numberAt(left, field);
-        const b = numberAt(right, field);
-        if (a === b) continue;
-        if (a === undefined) return 1;
-        if (b === undefined) return -1;
-        return order === 'asc' ? a - b : b - a;
-      }
-      return left.index - right.index;
-    });
+    const sorted = sortRows(rows, sort);
     return sorted.slice(0, limit).map((row, i) => ({ ...row, rank: i + 1 }));
   }
 
@@ -43,12 +47,12 @@ export function compileOutput({ decision, output }: Policy, fields: ReadonlyMap<
     return groups;
   }
 
-  if (!decision) {
+  if (!decision && !hostDecision) {
     if (output?.limits) return failure('INVALID_RECIPE', 'Group limits require a decision.');
     return (rows) => ({ items: order(rows) });
   }
   const invalid = failure('INVALID_LIMIT', 'Use nonnegative integer limits for declared groups only.');
-  if (decision.mode === 'boolean') {
+  if (!decision || decision.mode === 'boolean') {
     if (!checkCounts(limits as Counts, decisions)) return invalid;
     return (rows) => ({ groups: group(rows, (row) => row.decision as Decision, limits as Counts) });
   }

@@ -135,7 +135,7 @@ printf '%s\n' '"The search API takes eight seconds."' | \
 | `rank <query>` | Candidates sorted by relevance. Authorize `context.query` as well as the item fields. |
 | `ask <questions-file>` | Named judgments with independent field bindings. No Recipe name, version, or local rules required. |
 
-The first five commands accept a string, a `.txt` file, a structured item, a homogeneous array, or a `.jsonl` file with one string or object per line. Use JSON or YAML for stdin (up to 32 MiB). Strings map to `item.text`; structured items require `--fields` and separate authorization for each selected field. `check`, `score`, `classify`, and `rank` make no decision unless given `--threshold N` or both `--accept HIGH --reject LOW`. Boundaries are inclusive.
+The first five commands accept a string, a `.txt` file, a structured item, a homogeneous array, or a `.jsonl` file with one string or object per line. Use JSON or YAML for stdin (up to 32 MiB). Strings map to `item.text`; structured items require `--fields` for text or `--image-fields` for images, and separate authorization for each selected field. `check`, `score`, `classify`, and `rank` make no decision unless given `--threshold N` or both `--accept HIGH --reject LOW`. Boundaries are inclusive.
 
 For `check`, `choose`, `score`, and `classify`, `--criteria <file>` replaces inline criteria. Use a JSON or YAML object with `true` and `false`, `options` and optional `exists`, `levels`, or `labels`, respectively. [Custom label questions](./examples/issue-triage/labels.yaml) make the meaning of each label explicit. Criteria files cannot grant permission.
 
@@ -281,9 +281,41 @@ node examples/custom-provider.ts
 
 A provider declares `name`, `models`, `capabilities` (`probability`, `choice`, `score`), and optionally `maxRequestBytes`. Its `execute(request, { signal, timeoutMs })` receives the model, authorized state, and questions keyed by request-local IDs. Return `{ status: 'success', answers: { q0: { value: 0.9 } } }` for a single probability. Answer every supplied ID exactly once. Scores use the Recipe's scale. Model version, usage, confidence, and distributions are optional; missing data is not invented.
 
-Only return `TEMPORARY_FAILURE` when retrying is known to be safe. Return `EXECUTION_UNKNOWN` if the request may have run. The runtime owns retries and cancellation. The provider owns its credentials and transport; do not combine it with `apiKey` or `fetch`. Previews show the body passed to the adapter, not its downstream HTTP request. Replay uses recorded judgments without executing adapter code. Neither the CLI nor Recipe files load plugins.
+Only return `TEMPORARY_FAILURE` when retrying is known to be safe. Return `EXECUTION_UNKNOWN` if the request may have run. The runtime owns retries and cancellation. The provider owns its credentials and transport; do not combine it with `apiKey` or `fetch`. Previews show the adapter input with image bytes replaced by metadata, not its downstream HTTP request. Replay uses recorded judgments without executing adapter code. Neither the CLI nor Recipe files load plugins.
 
-## Evaluate saved predictions offline (v0.4 source preview)
+## Evaluate a Recipe (v0.4 source preview)
+
+`eval` can generate predictions, score them and compare them with a baseline in one operation. Use `eval run` to generate predictions and evidence separately, for example when the environment running the model must not have access to reference answers.
+
+### Try it without a model
+
+The [offline example](./examples/evaluation/offline.ts) uses a deterministic SDK provider and synthetic notes. It checks the workflow, not model accuracy. Save its JSON report and evidence, then rescore that evidence without the provider:
+
+```sh
+work=$(mktemp -d)
+node examples/evaluation/offline.ts "$work/evidence.jsonl" > "$work/fixture.json"
+pnpm -s decision eval score --evidence "$work/evidence.jsonl" \
+  --gold examples/evaluation/gold.jsonl --format table
+```
+
+To inspect the nine planned requests for three questions and three shared candidates, use this **offline preview**:
+
+```sh
+pnpm -s decision eval examples/knowledge-search \
+  --dataset examples/evaluation/dataset.yaml --candidates examples/knowledge-search/input.json \
+  --gold examples/evaluation/gold.jsonl --model jev-1.16.0 \
+  --allow-fields context.query,item.title,item.summary --preview
+```
+
+- **Live evaluation:** only replace `--preview` with `--execute` when you intend to send the authorized fields and pay for model calls. Add `--baseline <report.json>` and `--config <gates.yaml>` to compare. The result contains `score`, optional `comparison`, and the final `gate`. Both a score report and a one-shot JSON report can be used as CLI baselines. Recording is optional.
+- **Standalone generation:** use `eval run <recipe>` with the same dataset and model flags, omit `--gold`, and specify `--record <new.jsonl>` or `--record-dir <dir>` for execution. The JSON result includes `predictions`. Preview and standalone generation do not use inline answers. Only the scoring stage uses Gold; it is never added to model state or evidence.
+- **Offline reuse:** `eval --evidence <file>` or `eval --predictions <file>` can score and compare with `--baseline` without a model. With evaluation evidence, `--recipe <recipe>` can change thresholds, sorting and limits, not the questions. Use `--allow-partial` explicitly for an intact file from an incomplete run. Ordinary `replay` does not combine rankings across cases.
+- **Prediction kind:** sorted items or sorted boolean groups default to `ranking` (all items or the accepted group). Candidate `id` must be unique within each case. Raw rankings precede filtering and limits. Other cases take one item: boolean, single and multiple decisions produce `decision`, `choice` and accepted `labels`; one ungrouped judgment produces `choice` or numeric `score`. Use `--prediction` to select a compatible kind explicitly. Gold never selects it.
+- **Execution:** all cases share concurrency, rate limits and one deadline. With `--best-effort`, a missing candidate makes that case unscorable, not an empty ranking. Execution errors, partial completion (`3`), deadline (`5`) and cancellation (`130`) take priority over quality gates.
+
+SDK: `client.previewEvaluation(recipe, dataset, options)`, `client.runEvaluation(recipe, dataset, { allowFields, record })` and `client.evaluate(recipe, dataset, { allowFields, gold, scoring, baseline })`. The last two execute the selected provider. For offline use, `replayEvaluation(path, recipe?, { allowPartial }?)` returns predictions and `scoreEvidence(path, gold, { recipe, dataset, scoring, allowPartial })` returns a score report. The options object for each offline function is optional.
+
+### Score and compare saved predictions
 
 `eval score` compares predictions with reference answers, also called Gold. It does not call a model or read a profile. `eval compare` pairs two saved JSON reports by case ID and checks whether the inputs, answers, and metric definitions match. Both commands default to JSON and support `--format table` and `--format text` for reading results.
 
@@ -312,12 +344,52 @@ Both versions score **50% on Hit@1**. The candidate fixes `stock` but breaks `gi
 
 The SDK exports `scorePredictions(predictions, gold, options?)`, `scoreDataset(dataset, predictions, gold?, options?)`, `inputFingerprint(input)` and `compareReports(baseline, current, gates?)`. These functions work on objects. Store the JSON score report, not a rendered table, for comparison.
 
-## Planned features
+## Compare images (v0.5 source preview)
 
-| Task | Planned entry points |
+[Layout review](./examples/layout-review/recipe.yaml) compares a shared reference with one screenshot at a time. Generate two synthetic panels in memory and inspect the planned requests **without sending them**, then test the decision thresholds with simulated answers:
+
+```sh
+node examples/layout-review/preview.ts
+pnpm -s decision test examples/layout-review --format table
+```
+
+Declare `image` fields in a Recipe or question file. For shortcuts use `--image-fields screen` alongside any text `--fields`, or supply a single image descriptor directly as `item.image`. The following inputs are explicit; ordinary strings do not load files or fetch URLs.
+
+| Source | Value |
 | --- | --- |
-| Export criteria and rules as YAML or JSON | `--export-recipe` |
-| Generate predictions from a Recipe and evaluate in one command | `eval run` · `eval` |
+| Local file | `{ "type": "image", "source": "file", "path": "panel.png" }` |
+| Base64 | `{ "type": "image", "source": "base64", "data": "..." }` (standard padded encoding) |
+| Data URL | `{ "type": "image", "source": "data-url", "data": "data:image/png;base64,..." }` |
+| SDK memory | `{ type: 'image', source: 'bytes', data: bytes }` (`Uint8Array`, Node `Buffer` or `ArrayBuffer`) |
+
+Images need **both** `--allow-fields` and `--allow-images` for their exact field paths. Approve each local file separately with `--allow-image-file`, relative to the working directory or absolute. For example, with your own `reference.png` and `panel.png`:
+
+```sh
+printf '%s\n' '{"context":{"reference":{"type":"image","source":"file","path":"reference.png"}},"items":[{"screenshot":{"type":"image","source":"file","path":"panel.png"}}]}' | \
+  pnpm -s decision run examples/layout-review --input - --model jev-1.16.0 --preview \
+    --allow-fields context.reference,item.screenshot --allow-images context.reference,item.screenshot \
+    --allow-image-file reference.png --allow-image-file panel.png
+```
+
+SDK options are `imageFields`, `allowFields`, `allowImages`, and `allowImageFiles`. Evaluation datasets require embedded images rather than file paths so fingerprints identify content. Custom providers must opt in with `imageFormats: ['png', 'jpeg']` and receive validated bytes, not paths.
+
+[Jev images](https://docs.typesafe.ai/images.md) are experimental. Still PNG/JPEG only, 280–1568 pixels per side, up to 16 MiB per file. Decision checks the 32 MiB request budget conservatively; the server's processed size and token count remain unverified. No resizing, downloads or Box localization. Previews show format, dimensions and byte count. Execution sends the original file bytes, which may contain metadata. Remove private information first. Evidence records judgments, not image data.
+
+## Export a Recipe offline (v0.5 source preview)
+
+```sh
+work=$(mktemp -d)
+pnpm -s decision check 'Does the issue describe a delay?' --accept 0.8 --reject 0.2 \
+  --export-recipe "$work/delay.yaml"
+printf '%s\n' '{"judgments":{"probability":0.6}}' | \
+  pnpm -s decision simulate "$work/delay.yaml" --input - --format table
+```
+
+The result is `uncertain`. All seven model commands support `--export-recipe <new.yaml|new.yml|new.json>` **instead of** an input, permissions, model or execution mode. Criteria files are embedded, a rank query becomes `context.query`, and existing files are never overwritten. Review free-form questions and criteria before sharing: automatic checks cannot identify every secret in prose.
+
+SDK `exportRecipe({ command: 'check', question: 'Does the issue describe a delay?', options: { accept: 0.8, reject: 0.2 } })` returns a validated `recipe` on success. You can also pass a Recipe directly or `{ command: 'ask', questions }`.
+
+For host-only logic, `client.runWithDecision(recipe, input, decide, options)` accepts a trusted synchronous function instead of a Recipe decision. It receives a copy of the item's index, optional ID, judgments and metrics, and returns `accepted`, `uncertain` or `rejected`. This is not a sandbox. No configuration can load the function. Host decisions cannot be exported or restored offline, so recording is rejected before execution.
 
 ## What goes into a Recipe?
 

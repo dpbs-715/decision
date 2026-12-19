@@ -2,7 +2,7 @@ import { compileDecision } from './decisions.ts';
 import { compileMetric } from './metrics.ts';
 import { compileOutput } from './output.ts';
 import { failure, type Failure } from './result.ts';
-import type { Judgment, Lookup, MetricResult, Policy, PreparedPolicy, ResultRow, Source } from './types.ts';
+import { decisions, type CustomDecision, type Judgment, type Lookup, type MetricResult, type Policy, type PreparedPolicy, type ResultRow, type Source } from './types.ts';
 
 export function validateId(id: unknown, index: number, ids: Set<string>): Failure | undefined {
   if (typeof id !== 'string' || !id.trim()) return failure('INVALID_ID', `Item ${index} requires a nonblank string ID.`);
@@ -39,7 +39,10 @@ function validateRow(row: ResultRow, fields: ReadonlyMap<string, Judgment>, ids:
   }
 }
 
-export function preparePolicy(policy: Policy): PreparedPolicy | Failure {
+export function preparePolicy(policy: Policy, custom?: CustomDecision): PreparedPolicy | Failure {
+  if (custom !== undefined && (typeof custom !== 'function' || policy.decision)) {
+    return failure('INVALID_ARGUMENTS', 'Supply a host decision function or a declarative policy, never both.');
+  }
   const raw = new Map(Object.entries(policy.judgments));
   for (const [name, field] of raw) {
     if (field.type === 'score') {
@@ -60,7 +63,7 @@ export function preparePolicy(policy: Policy): PreparedPolicy | Failure {
   }
   const decide = policy.decision && compileDecision(policy.decision, fields);
   if (decide && typeof decide !== 'function') return decide;
-  const project = compileOutput(policy, fields);
+  const project = compileOutput(policy, fields, custom !== undefined);
   if (typeof project !== 'function') return project;
 
   function compute(row: ResultRow): Failure | undefined {
@@ -76,7 +79,11 @@ export function preparePolicy(policy: Policy): PreparedPolicy | Failure {
       values.set(name, metric.value ?? null);
     }
     if (computed.size) row.metrics = Object.fromEntries(computed);
-    if (typeof decide === 'function') {
+    if (custom) {
+      const decision = custom(structuredClone(row));
+      if (!decisions.includes(decision)) return failure('INVALID_DECISION', 'Expected a synchronous three-state decision.');
+      row.decision = decision;
+    } else if (typeof decide === 'function') {
       const outcome = decide(get);
       if (!outcome) return failure('UNAVAILABLE_VALUE', `Item ${row.index} lacks a value needed for a decision.`);
       row.decision = outcome.decision;

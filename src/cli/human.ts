@@ -1,13 +1,14 @@
 import stringWidth from 'string-width';
 import type { ResultRow } from '../core/types.ts';
-import type { ComparisonReport, ScoreReport } from '../evaluation/types.ts';
+import type { ComparisonReport, EvaluationReport, PredictionReport, ScoreReport } from '../evaluation/types.ts';
 import type { ReplayResult } from '../evidence/replay.ts';
-import type { PreviewResult, RunResult } from '../runtime/types.ts';
+import type { PreviewResult, RunResult, RunStats } from '../runtime/types.ts';
 import type { SimulationResult } from '../testing/simulate.ts';
 import type { TestResult } from '../testing/suite.ts';
 import { buckets } from './output.ts';
 
-type Report = RunResult | PreviewResult | ReplayResult | SimulationResult | TestResult | ScoreReport | ComparisonReport;
+type Report = RunResult | PreviewResult | ReplayResult | SimulationResult | TestResult | ScoreReport | ComparisonReport
+  | EvaluationReport | (PredictionReport & { execution: RunStats });
 type Format = 'table' | 'text';
 type Cells = Record<string, string | number | undefined>;
 
@@ -94,8 +95,8 @@ function resultCells(row: ResultRow, group: string[]): Cells {
     hits: rule_hits?.join(',') || undefined, fields: fields && pairs(fields) };
 }
 
-function evaluationLines(result: ScoreReport | ComparisonReport, format: Format) {
-  const lines = [`${result.kind}: gate=${result.gate.status}`];
+function evaluationLines(result: ScoreReport | ComparisonReport, format: Format, showGate = true) {
+  const lines = [showGate ? `${result.kind}: gate=${result.gate.status}` : `${result.kind}:`];
   const display = (value: number | null) => value === null ? 'unknown' : Number(value.toFixed(6));
   if (result.kind === 'score') {
     lines.push(`split=${result.split} total=${result.total} unverified=${result.unverified}`, pairs(result.counts));
@@ -121,7 +122,24 @@ function evaluationLines(result: ScoreReport | ComparisonReport, format: Format)
 }
 
 function linesFor(result: Report, format: Format): string[] {
-  if ('gate' in result) return evaluationLines(result, format);
+  if ('kind' in result) {
+    if (result.kind === 'score' || result.kind === 'comparison') return evaluationLines(result, format);
+    const lines = [`${result.kind}: ${result.status}`];
+    const { execution } = result;
+    if (execution) {
+      lines.push(`${execution.provider} / ${execution.model}  items=${execution.succeeded}/${execution.total} requests=${execution.requests.length}`);
+      if (execution.record) lines.push(`Record: ${execution.record}`);
+    }
+    if (result.kind === 'predictions') {
+      lines.push(...render(result.predictions.map(({ id, input_fingerprint: _hash, ...outcome }) => ({
+        id, prediction: JSON.stringify(outcome),
+      })), format));
+    } else {
+      lines.push(...evaluationLines(result.score, format, !result.comparison));
+      if (result.comparison) lines.push(...evaluationLines(result.comparison, format));
+    }
+    return lines;
+  }
   if ('error' in result) {
     const lines = [`${result.status}: ${result.error.code} — ${result.error.message}`];
     if ('plan' in result && result.plan) {
@@ -151,6 +169,7 @@ function linesFor(result: Report, format: Format): string[] {
     return [
       `Preview: ${target.provider} / ${target.model}  total=${total} requests=${requests.length}`,
       `Target: ${target.endpoint}`, `Required: ${result.required_fields.join(', ')}`,
+      ...(result.image_fields ? [`Images${result.experimental_images ? ' (experimental)' : ''}: ${result.image_fields.join(', ')}`] : []),
       `Excluded: ${result.excluded_fields.join(', ') || '-'}`, `Schedule: ${pairs(schedule)}; context limit: ${result.context_limit}`,
       ...render(requests.map(({ index, body }) => ({ index, state: pairs(body.state), questions: pairs(body.questions) })), format),
     ];

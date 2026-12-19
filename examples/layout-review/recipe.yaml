@@ -1,0 +1,21 @@
+schema_version: '1'
+name: layout-review
+version: '1.0.0'
+input:
+  context:
+    reference: image
+  item:
+    screenshot: image
+judgments:
+  layout_match:
+    type: probability
+    state:
+      reference: context.reference
+      screenshot: item.screenshot
+    question: Is the navigation panel on the same side of the main content in `screenshot` as in `reference`?
+decision:
+  mode: boolean
+  when:
+    layout_match:
+      accept: { gte: 0.8 }
+      reject: { lte: 0.2 }

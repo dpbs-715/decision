@@ -6,7 +6,7 @@ import type { Output, ResultRow } from '../core/types.ts';
 import { validModelId, validProviderName } from '../providers/contract.ts';
 import { prepareRecipe } from '../recipes/recipe.ts';
 import { isRow } from '../security/fields.ts';
-import { fingerprints, formatVersion } from './format.ts';
+import { evidenceVersion, fingerprints, predictionKinds, type EvaluationManifest } from './format.ts';
 
 export interface ReplayOptions { allowPartial?: boolean }
 interface Missing { index: number; code: string }
@@ -37,7 +37,7 @@ function readEvidence(path: string) {
   const header = records[0];
   const footer = records.at(-1);
   const total = records.length - 2;
-  if (!isRow(header) || header.type !== 'header' || header.version !== formatVersion ||
+  if (!isRow(header) || header.type !== 'header' || header.version !== evidenceVersion(header.evaluation) ||
       typeof header.task !== 'string' || typeof header.model !== 'string' || header.total !== total ||
       !isRow(footer) || footer.type !== 'footer' || footer.task !== header.task || footer.total !== total ||
       typeof footer.status !== 'string' || !['success', 'failed', 'partial', 'cancelled', 'timed_out'].includes(footer.status) ||
@@ -55,16 +55,45 @@ function readEvidence(path: string) {
   const expected = fingerprints(original.recipe);
   if (Object.entries(expected).some(([key, hash]) => header[key] !== hash)) return invalid();
   return { status: 'success' as const, provider, model: header.model, total, original, expected, footer,
-    requests: footer.requests as unknown[], items: records.slice(1, -1) };
+    evaluation: header.evaluation, requests: footer.requests as unknown[], items: records.slice(1, -1) };
+}
+
+function validManifest(value: unknown, total: number): value is EvaluationManifest {
+  if (!isRow(value) || (value.split !== 'development' && value.split !== 'holdout') ||
+      !predictionKinds.some((kind) => kind === value.prediction) || !Array.isArray(value.cases)) return false;
+  const ids = new Set<string>();
+  let count = 0;
+  for (const row of value.cases) {
+    if (!isRow(row) || validateId(row.id, count, ids) || typeof row.count !== 'number' || !Number.isSafeInteger(row.count) ||
+        row.count < 1 || (value.prediction !== 'ranking' && row.count !== 1) ||
+        typeof row.input_fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(row.input_fingerprint)) return false;
+    count += row.count;
+  }
+  return count === total;
 }
 
 export function replayFile(path: string, replacement?: unknown, options: ReplayOptions = {}): ReplayResult {
+  const restored = restoreRows(path, replacement, options, 'run');
+  if ('error' in restored) return restored;
+  const { partial, rows, missing, provider, model, actual, total, current } = restored;
+  const outcome = partial
+    ? { status: 'partial', completeness: 'incomplete', succeeded: rows.length, missing } as const
+    : { status: 'success', completeness: 'complete' } as const;
+  return { ...outcome, source: 'replay', provider, model, actual_models: [...actual], total, ...current.policy.project(rows) };
+}
+
+export function restoreRows(path: string, replacement: unknown, options: ReplayOptions, kind: 'run' | 'evaluation') {
   if (options.allowPartial !== undefined && typeof options.allowPartial !== 'boolean') {
     return failure('INVALID_ARGUMENTS', 'allowPartial must be a boolean.');
   }
   const file = readEvidence(path);
   if (file.status === 'failed') return file;
   const { original, expected, footer, total, provider, model } = file;
+  const evaluation = file.evaluation;
+  if (evaluation !== undefined && !validManifest(evaluation, total)) return invalid();
+  if ((kind === 'evaluation') !== (evaluation !== undefined)) {
+    return failure('INCOMPATIBLE_EVIDENCE', 'Use eval score for evaluation evidence and replay for ordinary runs.');
+  }
   const partial = footer.status !== 'success';
   if (partial && !options.allowPartial) return invalid();
   const current = replacement === undefined ? original : prepareRecipe(replacement);
@@ -88,7 +117,10 @@ export function replayFile(path: string, replacement?: unknown, options: ReplayO
     answered.add(request.index);
     actual.add(request.model);
   }
+  // File order is completion order. Identity is scoped by the original index, not by line number.
   const ids = new Set<string>();
+  const namespaces = evaluation?.cases.flatMap(({ count }) => Array<Set<string>>(count).fill(new Set<string>()));
+  const itemIds: (string | undefined)[] = [];
   const seen = new Set<number>();
   const rows: ResultRow[] = [];
   const missing: Missing[] = [];
@@ -97,7 +129,9 @@ export function replayFile(path: string, replacement?: unknown, options: ReplayO
     if (!isRow(row) || row.type !== 'item') return invalid();
     const { index, id, status, judgments } = row;
     if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= total || seen.has(index) ||
-        (id !== undefined && (typeof id !== 'string' || validateId(id, index, ids)))) return invalid();
+        (evaluation?.prediction === 'ranking' && id === undefined) ||
+        (id !== undefined && (typeof id !== 'string' || validateId(id, index, namespaces?.[index] ?? ids)))) return invalid();
+    itemIds[index] = id;
     seen.add(index);
     if (status !== 'success') {
       if (!partial || (status !== 'failed' && status !== 'not_started' && status !== 'cancelled') ||
@@ -117,8 +151,6 @@ export function replayFile(path: string, replacement?: unknown, options: ReplayO
   if (!rows.length || footer.succeeded !== rows.length || footer.failed !== counts.failed ||
       (footer.cancelled ?? 0) !== counts.cancelled || (footer.not_started ?? 0) !== counts.not_started) return invalid();
   rows.sort((a, b) => a.index - b.index);
-  const outcome = partial
-    ? { status: 'partial', completeness: 'incomplete', succeeded: rows.length, missing: missing.sort((a, b) => a.index - b.index) } as const
-    : { status: 'success', completeness: 'complete' } as const;
-  return { ...outcome, source: 'replay', provider, model, actual_models: [...actual], total, ...current.policy.project(rows) };
+  missing.sort((a, b) => a.index - b.index);
+  return { partial, rows, missing, provider, model, actual, total, current, evaluation, itemIds };
 }

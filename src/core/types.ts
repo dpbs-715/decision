@@ -71,6 +71,7 @@ export interface ResultRow extends SimulationItem, Origin {
   decision?: Verdict;
   rule_hits?: number[];
 }
+export type CustomDecision = (row: Readonly<Pick<ResultRow, 'index' | 'id' | 'judgments' | 'metrics'>>) => Decision;
 export type Groups = Record<Decision, ResultRow[]>;
 export type Output =
   | { items: ResultRow[] }

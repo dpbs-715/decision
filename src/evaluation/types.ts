@@ -1,5 +1,6 @@
 import type { Decision } from '../core/types.ts';
-import type { InputRow } from '../runtime/types.ts';
+import type { EvaluationManifest, PredictionKind } from '../evidence/format.ts';
+import type { InputRow, RunOptions, RunStats } from '../runtime/types.ts';
 
 interface Identity {
   id: string;
@@ -13,7 +14,7 @@ type Expected = Answer
 export type Gold = Identity | (Identity & Expected);
 export interface EvaluationDataset {
   schema_version: '1';
-  split: 'development' | 'holdout';
+  split: EvaluationManifest['split'];
   items?: readonly InputRow[];
   cases: readonly {
     id: string;
@@ -27,6 +28,28 @@ export type Prediction = Identity & (
   | ({ status?: 'success' } & (Answer | { score: number } | { ranked_ids: readonly string[]; raw_ranked_ids?: readonly string[] }))
   | { status: 'failed' | 'timed_out' | 'cancelled'; error: { code: string } }
 );
+export interface EvaluationRunOptions extends Omit<RunOptions, 'idField' | 'returnFields' | 'onItem' | 'order'> {
+  prediction?: PredictionKind;
+}
+export interface EvaluateOptions extends EvaluationRunOptions {
+  gold?: readonly Gold[];
+  scoring?: ScoreOptions;
+  baseline?: ScoreReport;
+}
+export interface PredictionReport {
+  kind: 'predictions';
+  status: 'success' | 'partial';
+  split: EvaluationDataset['split'];
+  predictions: Prediction[];
+}
+export interface EvaluationReport {
+  kind: 'evaluation';
+  status: 'success' | 'partial';
+  score: ScoreReport;
+  comparison?: ComparisonReport;
+  gate: GateResult;
+  execution?: RunStats;
+}
 export interface MetricDefinition {
   k: readonly number[];
   relevance_threshold: number;

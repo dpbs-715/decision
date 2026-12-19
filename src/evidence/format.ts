@@ -1,7 +1,20 @@
 import { createHash } from 'node:crypto';
 import type { Recipe } from '../recipes/recipe.ts';
 
-export const formatVersion = 1;
+// A single-run v1 reader must never pool items from independent evaluation cases.
+export function evidenceVersion(evaluation: unknown) {
+  return evaluation === undefined ? 1 : 'evaluation-v1';
+}
+
+export const predictionKinds = ['ranking', 'decision', 'choice', 'labels', 'score'] as const;
+export type PredictionKind = (typeof predictionKinds)[number];
+
+// Consecutive ranges of global item indices. No case context, display names or reference answers.
+export interface EvaluationManifest {
+  split: 'development' | 'holdout';
+  prediction: PredictionKind;
+  cases: { id: string; input_fingerprint: string; count: number }[];
+}
 
 export function fingerprint(value: unknown): string {
   const canonical = JSON.stringify(value, (_, entry) => {

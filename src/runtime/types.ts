@@ -1,6 +1,7 @@
 import type { Output, ResultRow, SimulationItem } from '../core/types.ts';
 import type { Failure } from '../core/result.ts';
 import type { Adapter, PreparedRequest, Provider, ProviderUsage } from '../providers/contract.ts';
+import type { ImagePreview } from '../security/images.ts';
 
 export type Transport = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -31,6 +32,8 @@ export interface RunOptions extends SchedulingOptions {
   idField?: string;
   returnFields?: readonly string[];
   allowFields?: readonly string[];
+  allowImages?: readonly string[];
+  allowImageFiles?: readonly string[];
   mode?: 'strict' | 'best-effort';
   retries?: number;
   record?: string;
@@ -39,6 +42,7 @@ export interface RunOptions extends SchedulingOptions {
 export type TextInput = string | readonly string[] | InputRow | readonly InputRow[];
 export interface TextOptions extends RunOptions {
   fields?: readonly string[];
+  imageFields?: readonly string[];
 }
 export interface ThresholdOptions extends TextOptions {
   threshold?: number;
@@ -63,12 +67,14 @@ export type RankOptions = ThresholdOptions;
 export interface PreviewRequest {
   index: number;
   fields: string[];
-  body: PreparedRequest['body'];
+  body: Omit<PreparedRequest['body'], 'state'> & { state: Record<string, string | number | boolean | ImagePreview> };
 }
 export interface PlanSummary {
   target: Adapter['target'];
   total: number;
   required_fields: string[];
+  image_fields?: string[];
+  experimental_images?: true;
   excluded_fields: string[];
   context_limit: 'unverified';
   schedule: {

@@ -1,0 +1,10 @@
+cases:
+  - name: Same side
+    judgments: { layout_match: 0.8 }
+    expect: { decision: accepted }
+  - name: Not enough visual information
+    judgments: { layout_match: 0.5 }
+    expect: { decision: uncertain }
+  - name: Opposite side
+    judgments: { layout_match: 0.2 }
+    expect: { decision: rejected }

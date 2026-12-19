@@ -86,6 +86,8 @@ export function customAdapter(config: ClientConfig): Adapter | Failure {
   if (!provider || !validProviderName(provider.name) || typeof provider.execute !== 'function' ||
       !Array.isArray(provider.models) || !provider.models.every(validModelId) || !Array.isArray(provider.capabilities) ||
       !provider.capabilities.every((kind) => ['probability', 'choice', 'score'].includes(kind)) ||
+      (provider.imageFormats !== undefined && (!Array.isArray(provider.imageFormats) ||
+        !provider.imageFormats.every((format) => format === 'png' || format === 'jpeg'))) ||
       (provider.maxRequestBytes !== undefined && (!Number.isSafeInteger(provider.maxRequestBytes) || provider.maxRequestBytes < 1)) ||
       'apiKey' in config || 'fetch' in config) {
     return failure('INVALID_PROVIDER', 'Use a trusted provider with a unique name, models, capabilities and its own authentication.');
@@ -98,6 +100,7 @@ export function customAdapter(config: ClientConfig): Adapter | Failure {
   return {
     target: { provider: name, model, endpoint: `sdk:${name}` },
     ...(maxRequestBytes && { maxBytes: maxRequestBytes }),
+    ...(provider.imageFormats && { imageFormats: provider.imageFormats }),
     prepare(questions) {
       if (Object.values(questions).some(({ type }) => !provider.capabilities.includes(type))) {
         return failure('INCOMPATIBLE_MODEL', 'The provider does not support all requested judgment types.');

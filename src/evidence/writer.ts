@@ -5,12 +5,12 @@ import { failure, type Failure } from '../core/result.ts';
 import type { ResultRow } from '../core/types.ts';
 import type { ExecutionPlan } from '../runtime/plan.ts';
 import type { RunStats } from '../runtime/types.ts';
-import { fingerprints, formatVersion } from './format.ts';
+import { evidenceVersion, fingerprints, type EvaluationManifest } from './format.ts';
 
 const flushBytes = 64 * 1024;
 export const recordFailure = () => failure('RECORD_FAILED', 'Could not create or complete the requested evidence file.');
 
-export function openEvidence(plan: ExecutionPlan): Writer | Failure | undefined {
+export function openEvidence(plan: ExecutionPlan, evaluation?: EvaluationManifest): Writer | Failure | undefined {
   if (!plan.record && !plan.recordDir) return;
   const task = randomUUID();
   const path = plan.record ?? join(plan.recordDir!, `decision-${task}.jsonl`);
@@ -18,9 +18,9 @@ export function openEvidence(plan: ExecutionPlan): Writer | Failure | undefined 
   try {
     writer = new Writer(path, task);
     writer.append({
-      type: 'header', version: formatVersion, task, total: plan.items.length,
+      type: 'header', version: evidenceVersion(evaluation), task, total: plan.items.length,
       provider: plan.summary.target.provider, model: plan.summary.target.model,
-      recipe: plan.recipe, ...fingerprints(plan.recipe),
+      recipe: plan.recipe, ...fingerprints(plan.recipe), evaluation,
     });
     writer.flush();
     return writer;

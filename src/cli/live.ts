@@ -1,14 +1,15 @@
 import { parseArgs } from 'node:util';
-import { selectConfig } from '../config/profiles.ts';
 import { discoverProject, type Project } from '../config/project.ts';
 import { resolveRecipe } from '../recipes/registry.ts';
 import { failure, type Failure } from '../core/result.ts';
 import { execute } from '../runtime/execute.ts';
 import { planRun, preview, type Plan } from '../runtime/plan.ts';
-import { planAsk, planShortcut, shortcuts, type QuestionOptions, type Shortcut } from '../runtime/shortcuts.ts';
+import { askDefinition, planAsk, planShortcut, shortcutDefinition, shortcuts, type QuestionOptions, type Shortcut } from '../runtime/shortcuts.ts';
 import type { ClientConfig, RunOptions } from '../runtime/types.ts';
 import { isRow, own } from '../security/fields.ts';
 import { loadDocument } from './documents.ts';
+import { writeRecipe } from './export.ts';
+import { executionFlags, executionSettings, flag, list, text, withInterrupt } from './execution.ts';
 import { renderJsonl, writeLine } from './output.ts';
 import { present } from './human.ts';
 
@@ -18,18 +19,15 @@ export function isLiveCommand(name?: string): name is Command {
   return name !== undefined && commands.has(name);
 }
 
-const text = { type: 'string', multiple: true } as const;
-const flag = { type: 'boolean', multiple: true } as const;
 const common = {
-  input: text, project: text, model: text, profile: text, auth: text, 'allow-fields': text, 'return-fields': text,
-  record: text, 'record-dir': text, 'id-field': text, preview: flag, execute: flag, retries: text, 'best-effort': flag,
-  concurrency: text, 'rate-limit': text, timeout: text, deadline: text, format: text, stream: flag, order: text,
+  ...executionFlags, input: text, 'return-fields': text, 'id-field': text, format: text, stream: flag, order: text,
+  'allow-image-file': text, 'export-recipe': text,
 };
-const numeric = ['fields', 'threshold', 'accept', 'reject'] as const;
+const numeric = ['fields', 'image-fields', 'threshold', 'accept', 'reject'] as const;
 const flags = {
   run: [], ask: [], rank: numeric,
   check: [...numeric, 'criteria', 'yes', 'no'],
-  choose: ['fields', 'criteria', 'options', 'exists'],
+  choose: ['fields', 'image-fields', 'criteria', 'options', 'exists'],
   score: [...numeric, 'criteria', 'level'],
   classify: [...numeric, 'criteria', 'labels'],
 } as const;
@@ -41,7 +39,6 @@ function parse(command: Command, args: string[]) {
   return parseArgs({ args, options: { ...common, ...extra }, allowPositionals: true });
 }
 
-const list = (value: string) => value.split(',').map((field) => field.trim());
 type Criteria = Pick<QuestionOptions, 'criteria' | 'labels' | 'options' | 'exists' | 'levels'>;
 
 function readCriteria(command: Command, args: Values): Criteria | Failure {
@@ -80,10 +77,18 @@ function prepare(command: Command, subject: string, values: Values & { input?: s
     return command === 'ask' ? planAsk(config, definition.value, input.value, request)
       : planRun(config, definition.value, input.value, request);
   }
+  const options = definitionOptions(command, values);
+  if ('error' in options) return options;
+  const input = loadDocument(path, 'text-input');
+  return input.status === 'failed' ? input : planShortcut(config, command, subject, input.value, { ...request, ...options });
+}
+
+function definitionOptions(command: Shortcut, values: Values): QuestionOptions | Failure {
   const criteria = readCriteria(command, values);
   if ('error' in criteria) return criteria;
-  const options: QuestionOptions = { ...request, ...criteria };
+  const options: QuestionOptions = { ...criteria };
   if (values.fields) options.fields = list(values.fields[0]!);
+  if (values['image-fields']) options.imageFields = list(values['image-fields'][0]!);
   for (const key of ['threshold', 'accept', 'reject'] as const) {
     const value = values[key]?.[0];
     if (value === undefined) continue;
@@ -92,28 +97,31 @@ function prepare(command: Command, subject: string, values: Values & { input?: s
     }
     options[key] = Number(value);
   }
-  const input = loadDocument(path, 'text-input');
-  return input.status === 'failed' ? input : planShortcut(config, command, subject, input.value, options);
+  return options;
 }
 
-function duration(value: string) {
-  const match = /^(\d+)(ms|s|m)$/.exec(value);
-  if (!match) return NaN;
-  return Number(match[1]) * (match[2] === 'm' ? 60_000 : match[2] === 's' ? 1_000 : 1);
-}
-
-async function runLive(plan: Plan, controller: AbortController, format: string, stream: boolean) {
-  function interrupt() {
-    if (controller.signal.aborted) process.exit(130);
-    controller.abort();
+function exportCommand(command: Command, subject: string, values: Values & ReturnType<typeof parse>['values'], path: string) {
+  const allowed = new Set<string>(['export-recipe', ...flags[command]]);
+  if (command === 'run') allowed.add('project');
+  if (Object.keys(values).some((key) => !allowed.has(key))) {
+    return failure('INVALID_ARGUMENTS', 'Export accepts only definition options, not inputs, permissions or execution settings.');
   }
-  process.on('SIGINT', interrupt);
-  try {
-    const result = await execute(plan);
-    return format === 'jsonl' ? await renderJsonl(result, stream) : present(result, format);
-  } finally {
-    process.off('SIGINT', interrupt);
+  if (command === 'run') {
+    const project = discoverProject(values.project?.[0]);
+    if ('error' in project) return project;
+    const source = resolveRecipe(subject, project);
+    return source.status === 'failed' ? source : writeRecipe(source.value, path);
   }
+  if (command === 'ask') {
+    const source = loadDocument(subject);
+    if (source.status === 'failed') return source;
+    const definition = askDefinition(source.value);
+    return 'error' in definition ? definition : writeRecipe(definition, path);
+  }
+  const options = definitionOptions(command, values);
+  if ('error' in options) return options;
+  const definition = shortcutDefinition(command, subject, options);
+  return 'error' in definition ? definition : writeRecipe(definition, path);
 }
 
 export async function live(args: string[]) {
@@ -127,11 +135,12 @@ export async function live(args: string[]) {
     return failure('INVALID_ARGUMENTS', `Unsupported or incomplete option for ${command}. See --help.`);
   }
   const { positionals, values } = parsed;
-  if (positionals.length !== (command === 'classify' ? 0 : 1) || !values.input?.[0] ||
-      Object.entries(values).some(([key, entries]) => (key !== 'level' && entries.length !== 1) || entries.some((v) => v === '')) ||
-      Boolean(values.preview) === Boolean(values.execute) ||
-      (values.preview && (values.record || values['record-dir'])) ||
-      (values.retries && !/^[012]$/.test(values.retries[0]!))) return invalid;
+  const exporting = values['export-recipe']?.[0];
+  const needsSubject = command !== 'classify' && !(exporting && command === 'rank' && !positionals.length);
+  if (positionals.length !== Number(needsSubject) ||
+      Object.entries(values).some(([key, entries]) => (!['level', 'allow-image-file'].includes(key) && entries.length !== 1) || entries.some((v) => v === ''))) return invalid;
+  if (exporting) return exportCommand(command, positionals[0] ?? '', values, exporting);
+  if (!values.input?.[0]) return invalid;
 
   const format = values.format?.[0] ?? 'json';
   const order = values.order?.[0];
@@ -140,33 +149,18 @@ export async function live(args: string[]) {
       (order !== undefined && (!values.stream || (order !== 'completion' && order !== 'input')))) {
     return failure('INVALID_ARGUMENTS', 'Use json, jsonl, table or text. Streaming requires --format jsonl --best-effort, with optional --order input|completion.');
   }
-  for (const number of [values.concurrency?.[0], values['rate-limit']?.[0]]) {
-    if (number !== undefined && !/^\d+$/.test(number)) return failure('INVALID_ARGUMENTS', 'Expected a positive integer limit.');
-  }
-  const project = discoverProject(values.project?.[0]);
-  if ('error' in project) return present(project, format);
-  const controller = new AbortController();
-  const config = selectConfig({
-    ...(values.model && { model: values.model[0]! }),
-    ...(values.profile && { profile: values.profile[0]! }),
-    ...(values.auth && { auth: values.auth[0]! }),
-  }, project);
-  if ('error' in config) return present(config, format);
-  const request: RunOptions = {
-    signal: controller.signal,
-    ...(values.concurrency && { concurrency: Number(values.concurrency[0]) }),
-    ...(values['rate-limit'] && { rateLimit: Number(values['rate-limit'][0]) }),
-    ...(values.timeout && { timeoutMs: duration(values.timeout[0]!) }),
-    ...(values.deadline && { deadlineMs: duration(values.deadline[0]!) }),
-    ...(values.stream && { onItem: writeLine }), ...(order && { order }),
-    allowFields: values['allow-fields'] ? list(values['allow-fields'][0]!) : [],
-    returnFields: values['return-fields'] ? list(values['return-fields'][0]!) : [],
-    ...(values['id-field'] && { idField: values['id-field'][0]! }),
-    ...(values.retries && { retries: Number(values.retries[0]) }),
-    ...(values.record && { record: values.record[0]! }),
-    ...(values['record-dir'] && { recordDir: values['record-dir'][0]! }),
-    ...(values['best-effort'] && { mode: 'best-effort' }),
-  };
+  const settings = executionSettings(values);
+  if ('error' in settings) return present(settings, format);
+  const { config, project, controller, request } = settings;
+  if (values['allow-image-file']) request.allowImageFiles = values['allow-image-file'];
+  if (values.stream) request.onItem = writeLine;
+  if (order) request.order = order;
+  if (values['return-fields']) request.returnFields = list(values['return-fields'][0]!);
+  if (values['id-field']) request.idField = values['id-field'][0]!;
   const plan = prepare(command, positionals[0] ?? '', values, config, request, project);
-  return values.preview ? present(preview(plan), format) : runLive(plan, controller, format, Boolean(values.stream));
+  if (values.preview) return present(preview(plan), format);
+  return withInterrupt(controller, async () => {
+    const result = await execute(plan);
+    return format === 'jsonl' ? await renderJsonl(result, Boolean(values.stream)) : present(result, format);
+  });
 }

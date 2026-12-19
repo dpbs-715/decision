@@ -82,7 +82,7 @@
     "limit": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
     "fields": {
       "type": "object", "propertyNames": { "$ref": "#/$defs/name" },
-      "additionalProperties": { "enum": ["string", "number", "boolean"] }
+      "additionalProperties": { "enum": ["string", "number", "boolean", "image"] }
     },
     "judgment": {
       "type": "object", "additionalProperties": false, "required": ["type", "question"],

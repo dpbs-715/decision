@@ -1,6 +1,6 @@
 import { failure, type Failure } from '../core/result.ts';
 import type { Threshold } from '../core/types.ts';
-import type { Recipe } from '../recipes/recipe.ts';
+import { declarative, type Recipe } from '../recipes/recipe.ts';
 import { isRow, uniqueFields } from '../security/fields.ts';
 import { planRun, type Plan } from './plan.ts';
 import { relevance } from './rank.ts';
@@ -11,17 +11,18 @@ export type Shortcut = (typeof shortcuts)[number];
 export type Questions = Pick<Recipe, 'input' | 'judgments'>;
 
 const common: readonly (keyof RunOptions)[] = [
-  'allowFields', 'idField', 'returnFields', 'mode', 'retries', 'record', 'recordDir',
+  'allowFields', 'allowImages', 'allowImageFiles', 'idField', 'returnFields', 'mode', 'retries', 'record', 'recordDir',
   'concurrency', 'rateLimit', 'timeoutMs', 'deadlineMs', 'signal', 'onItem', 'order',
 ];
+const selection = ['fields', 'imageFields'] as const;
 const numeric = ['threshold', 'accept', 'reject'] as const;
 const extra: Record<Shortcut | 'ask', readonly (keyof QuestionOptions)[]> = {
   ask: [],
-  check: ['fields', 'criteria', ...numeric],
-  choose: ['fields', 'options', 'exists'],
-  score: ['fields', 'levels', ...numeric],
-  classify: ['fields', 'labels', ...numeric],
-  rank: ['fields', ...numeric],
+  check: [...selection, 'criteria', ...numeric],
+  choose: [...selection, 'options', 'exists'],
+  score: [...selection, 'levels', ...numeric],
+  classify: [...selection, 'labels', ...numeric],
+  rank: [...selection, ...numeric],
 };
 
 function checkOptions(command: Shortcut | 'ask', options: QuestionOptions) {
@@ -31,14 +32,19 @@ function checkOptions(command: Shortcut | 'ask', options: QuestionOptions) {
   }
 }
 
-// A question file is data, never a source of model settings, permissions, or input samples.
 export function planAsk(config: ClientConfig, spec: unknown, input: unknown, options: RunOptions): Plan {
   const error = checkOptions('ask', options);
   if (error) return error;
-  if (!isRow(spec) || Object.keys(spec).some((key) => key !== 'input' && key !== 'judgments')) {
+  const definition = askDefinition(spec);
+  return 'error' in definition ? definition : planRun(config, definition, input, options);
+}
+
+// A question file is data, never a source of model settings, permissions, or input samples.
+export function askDefinition(spec: unknown) {
+  if (!declarative(spec) || !isRow(spec) || Object.keys(spec).some((key) => key !== 'input' && key !== 'judgments')) {
     return failure('INVALID_ARGUMENTS', 'A question file may contain only input and judgments.');
   }
-  return planRun(config, { schema_version: '1', name: 'ask', version: '1', input: spec.input, judgments: spec.judgments }, input, options);
+  return { schema_version: '1', name: 'ask', version: '1', ...(spec.input !== undefined && { input: spec.input }), judgments: spec.judgments };
 }
 
 function cutoffs({ threshold, accept, reject }: ThresholdOptions): Threshold | Failure | undefined {
@@ -53,20 +59,20 @@ function cutoffs({ threshold, accept, reject }: ThresholdOptions): Threshold | F
   return { accept: { gte: accept }, reject: { lte: reject } };
 }
 
-function textItems(input: unknown, options: ThresholdOptions) {
+function shortcutItems(input: unknown, options: ThresholdOptions) {
   const values = Array.isArray(input) ? input : [input];
   if (!values.length) return failure('INVALID_INPUT', 'Provide at least one item.');
-  if (values.every((value) => typeof value === 'string')) {
-    if (options.fields !== undefined || options.idField !== undefined || options.returnFields?.length) {
+  const directImage = (value: unknown) => isRow(value) && value.type === 'image' && 'source' in value;
+  const text = values.every((value) => typeof value === 'string');
+  if (text || values.every(directImage)) {
+    if (options.fields !== undefined || options.imageFields !== undefined || options.idField !== undefined || options.returnFields?.length) {
       return failure('INVALID_ARGUMENTS', 'Field selection and IDs require structured items.');
     }
-    return { items: values.map((text) => ({ text })), fields: ['text'] };
+    return text ? { items: values.map((text) => ({ text })), fields: ['text'] }
+      : { items: values.map((image) => ({ image })), imageFields: ['image'] };
   }
-  if (!values.every(isRow)) return failure('INVALID_INPUT', 'Use only strings or only structured items.');
-  if (!options.fields?.length || !uniqueFields(options.fields)) {
-    return failure('INVALID_FIELD', 'Select distinct text fields for structured items.');
-  }
-  return { items: values, fields: options.fields };
+  if (!values.every(isRow) || values.some(directImage)) return failure('INVALID_INPUT', 'Use only strings, only images or only structured items.');
+  return { items: values, fields: options.fields ?? [], imageFields: options.imageFields ?? [] };
 }
 
 function labelQuestions(labels: unknown): [string, string][] | undefined {
@@ -92,14 +98,28 @@ export interface QuestionOptions extends ThresholdOptions {
 export function planShortcut(
   config: ClientConfig, command: Shortcut, subject: string, input: unknown, options: QuestionOptions = {},
 ): Plan {
+  if (!isRow(options)) return failure('INVALID_ARGUMENTS', 'Expected shortcut options.');
+  if (command === 'rank' && (typeof subject !== 'string' || !subject.trim())) {
+    return failure('INVALID_ARGUMENTS', 'A nonempty query is required.');
+  }
+  const selected = shortcutItems(input, options);
+  if ('error' in selected) return selected;
+  const { items, ...selection } = selected;
+  const definition = shortcutDefinition(command, subject, { ...options, ...selection });
+  if ('error' in definition) return definition;
+  return planRun(config, definition, { items, ...(command === 'rank' && { context: { query: subject } }) }, options);
+}
+
+export function shortcutDefinition(command: Shortcut, subject: string, options: QuestionOptions): Recipe | Failure {
   const error = checkOptions(command, options);
   if (error) return error;
-  if (command !== 'classify' && (typeof subject !== 'string' || !subject.trim())) {
-    return failure('INVALID_ARGUMENTS', 'A nonempty question or query is required.');
+  if (command !== 'classify' && command !== 'rank' && (typeof subject !== 'string' || !subject.trim())) {
+    return failure('INVALID_ARGUMENTS', 'A nonempty question is required.');
   }
-  const selected = textItems(input, options);
-  if ('error' in selected) return selected;
-  const { fields, items } = selected;
+  const { fields: text = options.imageFields ? [] : ['text'], imageFields = [] } = options;
+  if (!uniqueFields(text) || !uniqueFields(imageFields)) return failure('INVALID_FIELD', 'Use arrays of valid field names.');
+  const fields = [...text, ...imageFields];
+  if (!fields.length || !uniqueFields(fields)) return failure('INVALID_FIELD', 'Select distinct fields for structured items.');
   const ranking = command === 'rank';
   if (ranking && fields.includes('query')) return failure('INVALID_FIELD', 'The name query is reserved for the search query.');
   const cutoff = cutoffs(options);
@@ -108,7 +128,7 @@ export function planShortcut(
   const definition: Recipe = {
     schema_version: '1', name: command, version: '1',
     input: {
-      item: Object.fromEntries(fields.map((field) => [field, 'string'])),
+      item: Object.fromEntries(fields.map((field) => [field, imageFields.includes(field) ? 'image' : 'string'])),
       ...(ranking && { context: { query: 'string' as const } }),
     },
     judgments: {},
@@ -163,5 +183,5 @@ export function planShortcut(
     const field = Object.keys(definition.judgments)[0]!;
     definition.decision = { mode: 'boolean', when: { [field]: cutoff } };
   }
-  return planRun(config, definition, { items, ...(ranking && { context: { query: subject } }) }, options);
+  return definition;
 }

@@ -1,5 +1,6 @@
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { decisions } from '../core/types.ts';
+import { isRow } from '../security/fields.ts';
 import type { EvaluationDataset, Gold, Prediction, ScoreOptions, CaseScore } from './types.ts';
 
 const validator = new Ajv2020({ ownProperties: true });
@@ -22,7 +23,15 @@ function variant(fields: object, required: string[], success = false) {
 }
 const answers = (success: boolean) => Object.entries(answer).map(([field, schema]) => variant({ [field]: schema }, [field], success));
 
-const fields = { type: 'object', additionalProperties: { anyOf: [number, { type: 'string' }, { type: 'boolean' }, { type: 'null' }] } };
+// Offline identity must bind content, not a mutable pathname. Scoring never opens an image file.
+validator.addKeyword({ keyword: 'inlineImage', type: 'object', validate: (_: unknown, value: unknown) => {
+  if (!isRow(value) || value.type !== 'image' || Object.keys(value).length !== 3) return false;
+  if (value.source === 'bytes') return value.data instanceof Uint8Array || value.data instanceof ArrayBuffer;
+  return (value.source === 'base64' || value.source === 'data-url') && typeof value.data === 'string';
+} });
+const fields = { type: 'object', additionalProperties: { anyOf: [
+  number, { type: 'string' }, { type: 'boolean' }, { type: 'null' }, { type: 'object', inlineImage: true },
+] } };
 const items = { type: 'array', minItems: 1, items: fields };
 export const validDataset = validator.compile<EvaluationDataset>(object({
   schema_version: { const: '1' }, split: { enum: ['development', 'holdout'] }, items,
@@ -31,7 +40,7 @@ export const validDataset = validator.compile<EvaluationDataset>(object({
   }, ['id']) },
 }, ['schema_version', 'split', 'cases']));
 
-export const validGold = validator.compile<Gold[]>({
+const validReferences = validator.compile<Gold[]>({
   type: 'array', minItems: 1, items: { oneOf: [
     variant({}, []), ...answers(false),
     variant({ score: { anyOf: [number, { type: 'array', minItems: 2, maxItems: 2, items: number }] } }, ['score']),
@@ -40,6 +49,9 @@ export const validGold = validator.compile<Gold[]>({
       complete: { type: 'boolean' } }, ['relevance']),
   ] },
 });
+export function validGold(value: unknown): value is Gold[] {
+  return validReferences(value) && value.every((row) => !('score' in row) || typeof row.score === 'number' || row.score[0] <= row.score[1]);
+}
 export const validPredictions = validator.compile<Prediction[]>({
   type: 'array', items: { oneOf: [
     ...answers(true), variant({ score: number }, ['score'], true),

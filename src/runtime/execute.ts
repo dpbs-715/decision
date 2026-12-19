@@ -1,5 +1,6 @@
 import { failure, type Failure } from '../core/result.ts';
 import type { ResultRow } from '../core/types.ts';
+import type { EvaluationManifest } from '../evidence/format.ts';
 import { openEvidence, recordFailure, type Writer } from '../evidence/writer.ts';
 import type { PreparedRequest } from '../providers/contract.ts';
 import type { ExecutionPlan, Plan, PlannedItem } from './plan.ts';
@@ -59,14 +60,17 @@ function terminalStatus(reason: Failure) {
   return 'failed';
 }
 
-function interrupted(reason: Failure, execution: RunStats, rows: ResultRow[]): RunResult {
+type Unfinished = Extract<RunResult, { error: unknown }>;
+type RowResult = Unfinished | { status: 'success' | 'partial'; execution: RunStats; rows: ResultRow[] };
+
+function interrupted(reason: Failure, execution: RunStats, rows: ResultRow[]): Unfinished {
   const completed = rows.map(({ index, id, judgments }) => ({ index, ...(id !== undefined && { id }), judgments }));
   // Retrying one rejected request is not the same as resubmitting prior paid work.
   const retryable = reason.error.code === 'TEMPORARY_FAILURE' && execution.requests.length === 1;
   return { status: terminalStatus(reason), error: { ...reason.error, retryable }, execution, completed };
 }
 
-async function runItems(task: Task, writer?: Writer): Promise<RunResult> {
+async function runItems(task: Task, writer?: Writer): Promise<RowResult> {
   const { plan, control, execution } = task;
   const rows: ResultRow[] = [];
   const finalized = new Set<number>();
@@ -121,14 +125,20 @@ async function runItems(task: Task, writer?: Writer): Promise<RunResult> {
     try { writer?.close(); } catch { control.stop(recordFailure()); }
   }
   if (control.stopped) return interrupted(control.stopped, execution, rows);
-  const outcome = execution.failures.length
-    ? { status: 'partial', completeness: 'incomplete' } as const
-    : { status: 'success', completeness: 'complete' } as const;
-  return { ...execution, ...outcome, ...plan.policy.project(rows) };
+  return { status: execution.failures.length ? 'partial' : 'success', execution, rows };
 }
 
 export async function execute(plan: Plan): Promise<RunResult> {
   if (plan.status === 'failed') return plan;
+  const result = await executeRows(plan);
+  if ('error' in result) return result;
+  const outcome = result.status === 'partial'
+    ? { status: 'partial', completeness: 'incomplete' } as const
+    : { status: 'success', completeness: 'complete' } as const;
+  return { ...result.execution, ...outcome, ...plan.policy.project(result.rows) };
+}
+
+export async function executeRows(plan: ExecutionPlan, evaluation?: EvaluationManifest): Promise<RowResult> {
   const { model, provider } = plan.summary.target;
   const execution: RunStats = {
     source: 'model', provider, model, total: plan.items.length, succeeded: 0, failures: [], requests: [], not_started: 0, cancelled: 0,
@@ -138,7 +148,7 @@ export async function execute(plan: Plan): Promise<RunResult> {
     if (control.stopped) return interrupted(control.stopped, { ...execution, not_started: execution.total }, []);
     const error = plan.connect?.();
     if (error) return error;
-    const writer = openEvidence(plan);
+    const writer = openEvidence(plan, evaluation);
     if (writer && 'error' in writer) return { ...writer, execution: { ...execution, not_started: execution.total } };
     if (writer) execution.record = writer.path;
     return await runItems({ plan, execution, control }, writer);

@@ -1,5 +1,6 @@
 import type { Failure } from '../core/result.ts';
 import type { Judgment } from '../core/types.ts';
+import type { ImageFormat, ProviderImage } from '../security/images.ts';
 
 export type ProviderQuestion = { question: string } & (
   | Extract<Judgment, { type: 'probability' }>
@@ -7,7 +8,7 @@ export type ProviderQuestion = { question: string } & (
 );
 export interface ProviderRequest {
   model: string;
-  state: Record<string, string | number | boolean>;
+  state: Record<string, string | number | boolean | ProviderImage>;
   questions: Record<string, ProviderQuestion>;
 }
 
@@ -41,6 +42,7 @@ export interface Provider {
   readonly models: readonly string[];
   readonly capabilities: readonly Judgment['type'][];
   readonly maxRequestBytes?: number;
+  readonly imageFormats?: readonly ImageFormat[];
   execute(request: ProviderRequest, options: { signal: AbortSignal; timeoutMs: number }): Promise<ProviderResult>;
 }
 
@@ -55,6 +57,10 @@ export type BuildRequest = (state: ProviderRequest['state']) => PreparedRequest;
 export interface Adapter {
   target: { provider: string; model: string; endpoint: string };
   maxBytes?: number;
+  imageFormats?: readonly ImageFormat[];
+  minImageSide?: number;
+  experimentalImages?: boolean;
+  imageOverhead?(count: number): number | Failure;
   prepare(questions: ProviderRequest['questions']): BuildRequest | Failure;
   connect?(): Failure | undefined;
 }

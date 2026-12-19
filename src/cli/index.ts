@@ -10,10 +10,16 @@ const usage = `Usage:
   decision simulate <recipe> --input <file|->
   decision test <recipe> [--cases <file|->]
   decision replay <evidence.jsonl> [--recipe <recipe>] [--allow-partial]
-  decision eval score --predictions <file> --gold <file> [--dataset <file> [--candidates <file>]]
+
+Evaluation:
+  decision eval run <recipe> --dataset <file> (--preview | --execute --record <file>)
+  decision eval <recipe> --dataset <file> [--gold <file>] (--preview | --execute) [--baseline <file>]
+  decision eval [score] (--predictions <file> | --evidence <file>) --gold <file> [--dataset <file>]
   decision eval compare [baseline.json] <current.json> [--baseline <file>]
-  Evaluation is offline. Both commands accept --config <file> and --require-pass.
-  Omit --gold only when supplying a dataset. Compare accepts a baseline from its config.
+  Saved inputs, score and compare are offline. Use --recipe and --allow-partial only with --evidence.
+  --candidates <file> supplies shared dataset items. With a dataset, --gold is optional.
+  Model evaluation accepts --prediction ranking|decision|choice|labels|score and the scheduling options below.
+  Use --config <file> and --require-pass for scoring and comparison. eval run also accepts --record-dir.
 
 Recipe registry:
   decision recipe add <path> [--name <alias>] [--scope project|global] [--mode link|copy] [--include-tests]
@@ -31,7 +37,11 @@ User settings:
   decision profile list|current
   decision profile show|use|remove <name>
 
-Model commands require --input <file|-> and --preview or --execute.
+Offline export: append --export-recipe <new.yaml|new.json> to a model command.
+Use definition options only, without --input, model, permissions, --preview or --execute.
+The rank query becomes context.query and can be omitted for export.
+
+Otherwise, model commands require --input <file|-> and --preview or --execute.
 Select --model <id>, --profile <name>, or a user-approved project or global default:
   decision run <recipe>
   decision ask <questions-file>
@@ -47,12 +57,16 @@ Project registrations default to link; --scope global defaults to copy.
 For directories, test reads the companion tests file unless --cases is given.
 Use - to read JSON or YAML input or test cases from stdin (up to 32 MiB).
 Shortcuts accept strings, .txt or .jsonl files, records, or homogeneous arrays. Authorize item.text
-for strings. Structured items require --fields; ask and run use their state bindings.
+for strings, item.image for direct image descriptors. Structured items require --fields or --image-fields;
+ask and run use their state bindings. Jev image support is experimental (still PNG/JPEG only).
 
 Only --execute can call TypeSafe. A credential never grants permission to send fields.
   --profile <name>       Select a named model and credential source
   --auth <source>        With --model: env (default), env-file (~/.decision/.env), or a system alias
   --fields <names>       Select comma-separated text fields for structured shortcuts
+  --image-fields <names> Select image fields for structured shortcuts
+  --allow-images <paths> Explicitly permit image fields in addition to --allow-fields
+  --allow-image-file <path>  Approve one local file per flag, resolved from the working directory
   --criteria <file>      JSON/YAML criteria instead of inline criteria (check, choose, score, classify)
   --threshold <number>   Accept at or above this value (check, score, classify, rank)
   --accept <n> --reject <n>  Inclusive upper and lower cutoffs instead of --threshold
@@ -94,7 +108,7 @@ if (args.includes('--help') || args.includes('-h')) {
       if (code === 'CANCELLED') process.exitCode = 130;
       else if (['NOT_AUTHORIZED', 'MISSING_CREDENTIAL', 'ACCESS_DENIED', 'UNSAFE_CREDENTIAL_FILE',
         'SECURE_STORE_UNAVAILABLE', 'INVALID_CREDENTIAL'].includes(code)) process.exitCode = 4;
-      else if ('execution' in result || ['CONFIG_WRITE_FAILED', 'CREDENTIAL_INDEX_FAILED', 'CREDENTIAL_UNVERIFIED'].includes(code)) {
+      else if ('execution' in result || ['CONFIG_WRITE_FAILED', 'CREDENTIAL_INDEX_FAILED', 'CREDENTIAL_UNVERIFIED', 'EXPORT_FAILED'].includes(code)) {
         process.exitCode = 1;
       } else process.exitCode = 2;
     } else if (result.status === 'timed_out') process.exitCode = 5;

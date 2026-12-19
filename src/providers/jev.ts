@@ -1,4 +1,4 @@
-import { APIConnectionError, APIError, APITimeoutError, TypeSafeClient } from '@typesafe-ai/sdk';
+import { APIConnectionError, APIError, APITimeoutError, image, TypeSafeClient } from '@typesafe-ai/sdk';
 import { failure, type Failure } from '../core/result.ts';
 import type { ClientConfig, Transport } from '../runtime/types.ts';
 import {
@@ -9,6 +9,10 @@ import {
 const origin = 'https://api.typesafe.ai';
 export const endpoint = `${origin}/v1/systemone`;
 const maxBodyBytes = 32 * 1024 * 1024;
+const maxReferenceBytes = 65_536;
+const referenceBytes = 40; // <image:32-hex-digits> in @typesafe-ai/sdk 0.7
+const multipartEnvelopeBytes = 256;
+const multipartAssetBytes = 512; // Conservative allowance for JSON metadata, part headers and boundary.
 const models = new Set(['jev-1.13.0', 'jev-1.14.0', 'jev-1.16.0', 'jev-latest', 'jev-preview']);
 export const supportedModel = (model: string) => models.has(model);
 
@@ -99,10 +103,15 @@ function providerError(error: unknown): Failure & { retryAfterMs?: number } {
 
 export function jevAdapter(config: ClientConfig): Adapter | Failure {
   const { model } = config;
-  if (!supportedModel(model)) return failure('INCOMPATIBLE_MODEL', 'Select a supported Jev text model.');
+  if (!supportedModel(model)) return failure('INCOMPATIBLE_MODEL', 'Select a supported Jev model.');
   let send: ReturnType<typeof createJev>;
   return {
     target: { provider: 'typesafe', model, endpoint }, maxBytes: maxBodyBytes,
+    imageFormats: ['png', 'jpeg'], minImageSide: 280, experimentalImages: true,
+    imageOverhead(count) {
+      if (count * referenceBytes > maxReferenceBytes) return failure('INPUT_TOO_LARGE', 'Too many image references.');
+      return multipartEnvelopeBytes + count * multipartAssetBytes;
+    },
     connect() {
       const { apiKey, fetch } = config;
       const key = typeof apiKey === 'function' ? apiKey() : apiKey;
@@ -155,7 +164,12 @@ function createJev(apiKey: string, model: string, transport: Transport = globalT
   return async (body: RequestBody, signal: AbortSignal, timeout: number) => {
     let response: unknown;
     try {
-      response = await client.systemOne(body, { signal, timeout });
+      const hasImages = Object.values(body.state).some((value) => typeof value === 'object');
+      const state = Object.fromEntries(Object.entries(body.state).map(([name, value]) =>
+        [name, typeof value === 'object' ? image(value.data) : value]));
+      response = await client.systemOne({ ...body, state }, {
+        signal, timeout, ...(hasImages && { headers: { 'TypeSafe-Danger-Zone-Images': 'true' } }),
+      });
     } catch (error) {
       return providerError(error);
     }

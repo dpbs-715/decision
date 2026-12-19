@@ -1,11 +1,13 @@
 import { selectConfig } from '../config/profiles.ts';
 import { discoverProject } from '../config/project.ts';
 import type { ProbabilityItem } from '../core/probabilities.ts';
-import type { SimulationItem } from '../core/types.ts';
+import { evaluate as evaluateDataset, previewEvaluation, runEvaluation as runDataset } from '../evaluation/run.ts';
+import type { EvaluateOptions, EvaluationDataset, EvaluationRunOptions } from '../evaluation/types.ts';
+import type { CustomDecision, SimulationItem } from '../core/types.ts';
 import { replayFile, type ReplayOptions, type ReplayResult } from '../evidence/replay.ts';
 import type { Recipe } from '../recipes/recipe.ts';
 import { execute } from '../runtime/execute.ts';
-import { planRun, preview } from '../runtime/plan.ts';
+import { planRun, planWithDecision, preview } from '../runtime/plan.ts';
 import { planAsk, planShortcut, type Questions } from '../runtime/shortcuts.ts';
 import type {
   CheckOptions, ChooseOptions, ClassifyOptions, ClientConfig, RankOptions, RunInput, RunOptions, ScoreOptions, TextInput,
@@ -15,7 +17,7 @@ import { runTests, type TestResult, type TestSuite } from '../testing/suite.ts';
 
 export type { ProbabilityItem, Recipe, ReplayResult, SimulationItem, SimulationResult, TestResult, TestSuite };
 export type {
-  Condition, Decision, DecisionPolicy, Judgment, Metric, MetricResult, ResultRow, Verdict,
+  Condition, CustomDecision, Decision, DecisionPolicy, Judgment, Metric, MetricResult, ResultRow, Verdict,
 } from '../core/types.ts';
 
 export type SimulationInput = SimulationItem | readonly SimulationItem[];
@@ -24,14 +26,20 @@ export type {
   CheckOptions, ChooseOptions, ClassifyOptions, ClientConfig, Questions, RankOptions, RunInput, RunOptions, ScoreOptions, TextInput,
 };
 export { loadRecipe } from '../recipes/registry.ts';
+export { exportRecipe, type ExportSource } from '../recipes/export.ts';
 export { scorePredictions } from '../evaluation/score.ts';
 export { inputFingerprint, scoreDataset } from '../evaluation/dataset.ts';
 export { compareReports } from '../evaluation/compare.ts';
+export { replayEvaluation, scoreEvidence, type EvidenceScoreOptions } from '../evaluation/evidence.ts';
+export type { EvaluationResult, EvaluationRunResult } from '../evaluation/run.ts';
+export type { PredictionKind } from '../evidence/format.ts';
 export type {
-  CaseScore, ComparisonReport, EvaluationDataset, GateResult, Gates, Gold, MetricDiff, Prediction,
+  CaseScore, ComparisonReport, EvaluateOptions, EvaluationDataset, EvaluationReport, EvaluationRunOptions,
+  GateResult, Gates, Gold, MetricDiff, Prediction, PredictionReport,
   ScoreOptions as EvaluationOptions, ScoreReport,
 } from '../evaluation/types.ts';
 export type { ReplayOptions };
+export type { ImageFormat, ImageInput, ImagePreview, ProviderImage } from '../security/images.ts';
 export type {
   Provider, ProviderAnswer, ProviderQuestion, ProviderRequest, ProviderResult, ProviderUsage, RequestBody,
 } from '../providers/contract.ts';
@@ -58,6 +66,22 @@ export class Client {
 
   run(recipe: Recipe, input: RunInput, options: RunOptions = {}) {
     return execute(planRun(this.#config, recipe, input, options));
+  }
+
+  runWithDecision(recipe: Recipe, input: RunInput, decide: CustomDecision, options: RunOptions = {}) {
+    return execute(planWithDecision(this.#config, recipe, input, decide, options));
+  }
+
+  previewEvaluation(recipe: Recipe, dataset: EvaluationDataset, options: EvaluationRunOptions = {}) {
+    return previewEvaluation(this.#config, recipe, dataset, options);
+  }
+
+  runEvaluation(recipe: Recipe, dataset: EvaluationDataset, options: EvaluationRunOptions) {
+    return runDataset(this.#config, recipe, dataset, options);
+  }
+
+  evaluate(recipe: Recipe, dataset: EvaluationDataset, options: EvaluateOptions = {}) {
+    return evaluateDataset(this.#config, recipe, dataset, options);
   }
 
   previewAsk(questions: Questions, input: RunInput, options: RunOptions = {}) {
@@ -147,6 +171,18 @@ export function ask(config: ClientConfig, ...args: Parameters<Client['ask']>) {
 
 export function run(config: ClientConfig, ...args: Parameters<Client['run']>) {
   return new Client(config).run(...args);
+}
+
+export function runWithDecision(config: ClientConfig, ...args: Parameters<Client['runWithDecision']>) {
+  return new Client(config).runWithDecision(...args);
+}
+
+export function runEvaluation(config: ClientConfig, ...args: Parameters<Client['runEvaluation']>) {
+  return new Client(config).runEvaluation(...args);
+}
+
+export function evaluate(config: ClientConfig, ...args: Parameters<Client['evaluate']>) {
+  return new Client(config).evaluate(...args);
 }
 
 export function replay(path: string, recipe?: Recipe, options?: ReplayOptions): ReplayResult {

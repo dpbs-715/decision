@@ -51,7 +51,6 @@ function scoreCase(gold: Gold, prediction: Prediction | undefined, definition: M
   } else if ('score' in gold) {
     if (value && !('score' in value)) return mismatch();
     const [min, max] = typeof gold.score === 'number' ? [gold.score, gold.score] : gold.score;
-    if (min > max) return failure('INVALID_GOLD', 'Score ranges must be increasing.');
     row.kind = 'score';
     scores.accuracy = value ? Number(value.score >= min && value.score <= max) : null;
   }
