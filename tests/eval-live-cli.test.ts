@@ -96,5 +96,6 @@ test('execution failures, partial results, deadline and Ctrl+C take precedence o
   assert.equal(partial.gate.status, 'failed');
   const hang = 'return new Promise(() => {});';
   assert.equal(cli([...args, '--deadline', '80ms'], 5, hang).status, 'timed_out');
-  assert.equal(cli(args, 130, `process.kill(process.pid,'SIGINT'); ${hang}`).status, 'cancelled');
+  const interrupt = process.platform === 'win32' ? "process.emit('SIGINT')" : "process.kill(process.pid, 'SIGINT')";
+  assert.equal(cli(args, 130, `${interrupt}; ${hang}`).status, 'cancelled');
 });

@@ -257,7 +257,7 @@ test('a named profile selects a model but cannot grant permissions or redirect c
   function invoke(profile: string, extra: string[], status: number) {
     const child = spawnSync(process.execPath, ['src/cli/index.ts', 'run', 'examples/knowledge-search',
       '--preview', '--profile', profile, '--input', 'examples/knowledge-search/input.json', ...extra], {
-      env: { HOME: home, TYPESAFE_BASE_URL: 'https://other.invalid' }, encoding: 'utf8', timeout: 5000,
+      env: { HOME: home, USERPROFILE: home, TYPESAFE_BASE_URL: 'https://other.invalid' }, encoding: 'utf8', timeout: 5000,
     });
     assert.equal(child.status, status, child.stderr || child.stdout);
     return JSON.parse(child.stdout);

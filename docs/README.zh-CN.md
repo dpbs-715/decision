@@ -453,11 +453,16 @@ pnpm build
 ```sh
 pnpm verify:package
 pnpm verify:batch
+pnpm verify:soak 60
 ```
 
 安装包检查会运行 `npm pack`，逐一核对文件清单，再用 pnpm 将本地安装包离线安装到临时项目，要求本机已缓存依赖包和依赖元数据。它会执行 CLI、编译外部 TypeScript 示例并运行安装后的 SDK。若 `dist` 中存在过期文件，打包会停止，请先核对再清理。验收不会发布包。
 
+[稳定性自动化验收](../.github/workflows/stability.yml)覆盖 Linux、macOS 和 Windows。`pnpm verify:package npm` 和 `pnpm verify:package pnpm` 使用本地安装包，从公共仓库下载依赖，不需要真实模型或个人 Profile。系统凭据存储实测独立于默认测试：只有你允许在系统存储中新增、更新和删除一个随机测试别名时，才在构建后运行 `node scripts/verify-keyring.mjs --temporary-entry`。测试使用合成值，并把 Decision 配置隔离到临时目录。
+
 批量检查启动 5 个独立的 Node 进程，每个进程将 V8 老生代上限设为 256 MiB，以并发 8 处理 10,000 条合成数据，按输入顺序逐项输出、记录证据并回放。峰值 RSS 是整个进程的内存，不只是 JS 堆。耗时不含网络和真实模型响应。流式输出仍会保留输入计划和汇总结果。
+
+持续运行检查在同一进程内复用同一个客户端，运行 10～3600 秒（默认 60 秒），验证有序交付、取消、部分回放和取消监听器清理。对比开始和结束阶段强制回收后的堆内存，若增长达到 16 MiB 则本项合成测试失败。通过不代表所有工作负载下的内存都保持不变。
 
 `docs/` 以外的仓库内容一律使用英文。变更示例或已支持的功能时，请同步更新中英文 README。
 

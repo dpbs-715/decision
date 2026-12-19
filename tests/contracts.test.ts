@@ -30,7 +30,7 @@ test('both READMEs keep identical examples, working local links and documented C
       assert.ok(existsSync(resolve(dirname(path), target!)), `${path}: ${target}`);
     }
     for (const flag of text.match(/--[a-z][a-z-]*/g) ?? []) {
-      if (flag !== '--frozen-lockfile') assert.ok(flags.has(flag), `${path}: ${flag} missing from help`);
+      if (!['--frozen-lockfile', '--temporary-entry'].includes(flag)) assert.ok(flags.has(flag), `${path}: ${flag} missing from help`);
     }
     return [...text.matchAll(/```(?:sh|js)\n([\s\S]*?)```/g)].map((match) => match[1]);
   });

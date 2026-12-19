@@ -7,6 +7,8 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 const pnpm = process.env.npm_execpath;
 assert.ok(pnpm && /pnpm(?:\.c?js)?$/.test(pnpm), 'Run with pnpm verify:package.');
 const root = process.cwd();
+const installer = process.argv[2] ?? 'offline';
+assert.ok(['offline', 'pnpm', 'npm'].includes(installer), 'Choose offline, pnpm or npm.');
 const work = mkdtempSync(join(tmpdir(), 'decision package '));
 const win = process.platform === 'win32';
 const env = {
@@ -38,7 +40,14 @@ try {
   // Reuse pnpm's local dependency cache, not the checkout's node_modules or any application credentials.
   const cache = Object.fromEntries(['HOME', 'USERPROFILE', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'LOCALAPPDATA', 'APPDATA', 'PNPM_HOME']
     .filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
-  run(process.execPath, [pnpm, 'install', '--offline', '--ignore-scripts'], { extraEnv: cache });
+  if (installer === 'npm') {
+    const flags = ['install', '--ignore-scripts', '--no-fund', '--no-audit', '--registry=https://registry.npmjs.org/'];
+    if (win) run(process.env.ComSpec, ['/d', '/c', 'npm', ...flags]);
+    else run('npm', flags);
+  } else {
+    const mode = installer === 'offline' ? '--offline' : '--registry=https://registry.npmjs.org/';
+    run(process.execPath, [pnpm, 'install', mode, '--ignore-scripts'], { extraEnv: installer === 'offline' ? cache : {} });
+  }
   const installed = join(work, 'node_modules', manifest.name);
   const metadata = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
   for (const key of ['name', 'version', 'license', 'bin', 'exports', 'types', 'dependencies']) assert.deepEqual(metadata[key], manifest[key]);
@@ -64,7 +73,7 @@ try {
     '--resolveJsonModule', '--typeRoots', resolve('node_modules/@types'), '--types', 'node', 'consumer.mts']);
   run(process.execPath, ['consumer.mjs']);
   console.log(JSON.stringify({ package: info.id, files: info.entryCount, bytes: info.size, integrity: info.integrity,
-    node: process.version, platform: process.platform, arch: process.arch, installed: true, cli: 'passed', sdk: 'passed' }));
+    node: process.version, platform: process.platform, arch: process.arch, installer, installed: true, cli: 'passed', sdk: 'passed' }));
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

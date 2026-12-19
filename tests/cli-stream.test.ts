@@ -76,7 +76,9 @@ test('CLI returns distinct deadline and cancellation exits even during a request
   const hang = 'return new Promise(() => {});';
   const [timed] = cli(['--deadline', '50ms'], 5, hang);
   assert.equal(timed.status, 'timed_out');
-  const [cancelled] = cli(stream, 130, `process.kill(process.pid, 'SIGINT'); ${hang}`);
+  // Windows process.kill terminates the child instead of delivering a console event.
+  const interrupt = process.platform === 'win32' ? "process.emit('SIGINT')" : "process.kill(process.pid, 'SIGINT')";
+  const [cancelled] = cli(stream, 130, `${interrupt}; ${hang}`);
   assert.equal(cancelled.type, 'summary');
   assert.equal(cancelled.status, 'cancelled');
 });

@@ -453,11 +453,16 @@ Run these acceptance checks separately from a source checkout:
 ```sh
 pnpm verify:package
 pnpm verify:batch
+pnpm verify:soak 60
 ```
 
 The package check uses `npm pack`, checks the exact file list and installs the tarball with pnpm in a temporary consumer project. It needs cached dependency metadata and packages for offline installation. It runs the CLI, compiles an external TypeScript consumer and exercises the installed SDK. Packaging stops if `dist` contains stale outputs; inspect unexpected files before removing them. Nothing is published.
 
+The hosted [stability workflow](./.github/workflows/stability.yml) runs on Linux, macOS and Windows. `pnpm verify:package npm` and `pnpm verify:package pnpm` install the local tarball using dependencies from the public registry. Live models and personal profiles are never required. The native store check is separate from the test suite: only run `node scripts/verify-keyring.mjs --temporary-entry` after building, if you approve creating, updating and deleting one random test alias in the OS store. It uses synthetic values and redirects Decision settings to a temporary directory.
+
 The batch check starts five separate Node processes with a 256 MiB V8 old-space limit. Each processes 10,000 synthetic items at concurrency 8, streams in input order, records evidence and replays it. The reported peak RSS is whole-process memory, not just the JS heap. Timing excludes network and model latency. Streaming still retains the input plan and aggregate result.
+
+The soak check reuses one client and process for 10–3600 seconds (default 60). It checks ordered delivery, cancellation, partial replay and abort listener cleanup. It compares retained heap after forced garbage collection at the start and end of the run. Growth of 16 MiB or more fails this synthetic regression check. Passing is not a guarantee of constant memory under other workloads.
 
 Use English for all repository content outside `docs/`. Keep both READMEs in sync when changing examples or supported features.
 
