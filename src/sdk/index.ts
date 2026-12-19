@@ -24,6 +24,13 @@ export type {
   CheckOptions, ChooseOptions, ClassifyOptions, ClientConfig, Questions, RankOptions, RunInput, RunOptions, ScoreOptions, TextInput,
 };
 export { loadRecipe } from '../recipes/registry.ts';
+export { scorePredictions } from '../evaluation/score.ts';
+export { inputFingerprint, scoreDataset } from '../evaluation/dataset.ts';
+export { compareReports } from '../evaluation/compare.ts';
+export type {
+  CaseScore, ComparisonReport, EvaluationDataset, GateResult, Gates, Gold, MetricDiff, Prediction,
+  ScoreOptions as EvaluationOptions, ScoreReport,
+} from '../evaluation/types.ts';
 export type { ReplayOptions };
 export type {
   Provider, ProviderAnswer, ProviderQuestion, ProviderRequest, ProviderResult, ProviderUsage, RequestBody,

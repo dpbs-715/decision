@@ -283,12 +283,41 @@ Provider 声明 `name`、`models`、`capabilities`（`probability`、`choice`、
 
 仅在确认可以安全重试时返回 `TEMPORARY_FAILURE`；如果请求可能已经执行，则返回 `EXECUTION_UNKNOWN`。运行时统一控制重试和取消。Provider 自行管理凭据与传输，不能同时传 `apiKey` 或 `fetch`。预览展示的是交给适配器的数据，不是适配器内部发出的 HTTP 请求。回放仅读取已有判断，不执行适配器代码。CLI 和 Recipe 文件都不加载插件。
 
+## 离线评估已有预测（v0.4 源码预览）
+
+`eval score` 对照标准答案（Gold）为已有预测评分，不调用模型、不读取 Profile。`eval compare` 按用例 ID 对齐两份保存的 JSON 报告，检查输入、答案和指标口径是否一致。两个命令默认输出 JSON，也可以用 `--format table` 或 `--format text` 阅读结果。
+
+在源码仓库里，用同一份[标准答案](../examples/evaluation/gold.jsonl)分别评估[基准方案](../examples/evaluation/baseline.jsonl)和[候选方案](../examples/evaluation/candidate.jsonl)：
+
+```sh
+reports=$(mktemp -d)
+for name in baseline candidate; do
+  pnpm -s decision eval score --predictions "examples/evaluation/$name.jsonl" \
+    --gold examples/evaluation/gold.jsonl --dataset examples/evaluation/dataset.yaml \
+    --candidates examples/knowledge-search/input.json > "$reports/$name.json"
+done
+pnpm -s decision eval compare "$reports/baseline.json" "$reports/candidate.json" \
+  --config examples/evaluation/gates.yaml --format table
+```
+
+两个方案的**首位命中率（Hit@1）都是 50%**，但新版答对了 `stock`，却答错了原本正确的 `git`。[示例门槛](../examples/evaluation/gates.yaml)要求 Hit@1 不得出现退化，因此报告显示 `failed`。加上 `--require-pass` 后，未通过或无法确认通过时退出码为 `6`，没有配置门槛时为 `2`。这个选项不改变分数，工具也不会自动更新基准。
+
+### 输入与结果解读
+
+- 使用 JSON/YAML 数组或 JSONL 文件，`id` 必须是唯一的字符串。未指定数据集时，以 Gold 文件为用例清单。预测不需要模型专属字段。例如 `{"id":"q1","ranked_ids":["a","b"]}` 可以和 `{"id":"q1","relevant_ids":["b"]}` 对照评分。
+- `relevant_ids` 表示完整的相关候选集合，`[]` 明确表示无正确候选。分级标注使用 `relevance: {a: 0, b: 2}`，未列出的候选视为未知，除非声明 `complete: true`。第一名未标注、第二名已知相关时，Hit@1 未知，Hit@3 仍算命中。空排名、预测缺失、执行失败、用例未标注分别统计。
+- 其他题型支持 `decision`（`accepted`、`rejected`、`uncertain`）、`choice`、无序 `labels` 或数值 `score`。评分题标准答案可以是精确值或闭区间。无法计算的指标为 `null`，不补 0。每个指标都保留分母、未知数量和覆盖率。
+- 评分时 `--config` 支持 `k`（默认 `[1, 3]`）、`relevance_threshold`（默认 `1`）和 `gates`。对比门槛支持按指标名配置 `minimum`、`min_coverage`、`max_drop` 和 `max_regressions`。在对比配置中指定相对于配置文件的 `baseline` 路径后，只需传入当前报告；可用 `--baseline <文件>` 临时覆盖。
+- 可选的[数据集](../examples/evaluation/dataset.yaml)声明 `split: development` 或 `holdout`、用例 ID、上下文以及共享候选或逐题 `items`。每题可使用内联 `expected` 或独立 Gold 文件，不能重复提供。生成预测时用 `inputFingerprint({ context, items })` 计算并保存 `input_fingerprint`。没有输入指纹仍可临时评分，但不能通过正式相对验收。追加用例影响固定门槛，相对门槛只检查原题。
+
+SDK 导出 `scorePredictions(predictions, gold, options?)`、`scoreDataset(dataset, predictions, gold?, options?)`、`inputFingerprint(input)` 和 `compareReports(baseline, current, gates?)`，直接接收对象。用于对比的评分报告应保存为 JSON，而不是渲染后的表格。
+
 ## 计划中的功能
 
 | 你想做什么 | 计划提供的入口 |
 | --- | --- |
 | 把判断标准和决策规则导出为 YAML / JSON | `--export-recipe` |
-| 对照标准答案评估结果，找出改进和退化的案例 | `eval` · `eval score` · `eval compare` |
+| 从 Recipe 生成预测并一键评估 | `eval run` · `eval` |
 
 ## Recipe 描述什么？
 

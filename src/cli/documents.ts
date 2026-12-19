@@ -32,10 +32,10 @@ function decodeLines(text: string): Document {
   return { status: 'success', value: items };
 }
 
-export function loadDocument(path: string, entry?: 'text-input'): Document {
+export function loadDocument(path: string, entry?: 'text-input' | 'records'): Document {
   let text: string;
   try {
-    if (entry === 'text-input' && extname(path) === '.jsonl') {
+    if ((entry === 'text-input' || entry === 'records') && extname(path) === '.jsonl') {
       return decodeLines(readFileSync(path, 'utf8'));
     }
     if (entry === 'text-input' && extname(path) === '.txt') {

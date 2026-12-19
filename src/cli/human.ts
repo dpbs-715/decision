@@ -1,12 +1,13 @@
 import stringWidth from 'string-width';
 import type { ResultRow } from '../core/types.ts';
+import type { ComparisonReport, ScoreReport } from '../evaluation/types.ts';
 import type { ReplayResult } from '../evidence/replay.ts';
 import type { PreviewResult, RunResult } from '../runtime/types.ts';
 import type { SimulationResult } from '../testing/simulate.ts';
 import type { TestResult } from '../testing/suite.ts';
 import { buckets } from './output.ts';
 
-type Report = RunResult | PreviewResult | ReplayResult | SimulationResult | TestResult;
+type Report = RunResult | PreviewResult | ReplayResult | SimulationResult | TestResult | ScoreReport | ComparisonReport;
 type Format = 'table' | 'text';
 type Cells = Record<string, string | number | undefined>;
 
@@ -93,7 +94,34 @@ function resultCells(row: ResultRow, group: string[]): Cells {
     hits: rule_hits?.join(',') || undefined, fields: fields && pairs(fields) };
 }
 
+function evaluationLines(result: ScoreReport | ComparisonReport, format: Format) {
+  const lines = [`${result.kind}: gate=${result.gate.status}`];
+  const display = (value: number | null) => value === null ? 'unknown' : Number(value.toFixed(6));
+  if (result.kind === 'score') {
+    lines.push(`split=${result.split} total=${result.total} unverified=${result.unverified}`, pairs(result.counts));
+    lines.push(...render(Object.entries(result.metrics).map(([metric, entry]) => ({
+      metric, value: display(entry.value), denominator: entry.denominator, unknown: entry.unknown, coverage: display(entry.coverage),
+    })), format));
+    for (const row of result.cases) {
+      if (row.status !== 'success') lines.push(`${row.id}: ${row.status} ${row.error_code ?? ''}`.trimEnd());
+      if (Object.keys(row.blocked_by).length) lines.push(`${row.id}: blocked by ${pairs(row.blocked_by)}`);
+    }
+  } else {
+    lines.push(`added=${result.added.join(',') || '-'} removed=${result.removed.join(',') || '-'}`);
+    lines.push(...render(Object.entries(result.metrics).map(([metric, diff]) => ({
+      metric, paired: diff.paired, baseline: display(diff.baseline), current: display(diff.current), delta: display(diff.delta),
+      improved: diff.improved.join(',') || '-', regressed: diff.regressed.join(',') || '-',
+      excluded: diff.excluded.map(({ id, reason }) => `${id}:${reason}`).join(',') || undefined,
+    })), format));
+  }
+  for (const check of result.gate.checks) {
+    lines.push(`${check.rule} ${check.metric}: ${check.status} (threshold=${check.threshold}, actual=${display(check.actual)})`);
+  }
+  return lines;
+}
+
 function linesFor(result: Report, format: Format): string[] {
+  if ('gate' in result) return evaluationLines(result, format);
   if ('error' in result) {
     const lines = [`${result.status}: ${result.error.code} — ${result.error.message}`];
     if ('plan' in result && result.plan) {

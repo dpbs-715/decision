@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { failure } from '../core/result.ts';
 import { offline } from './offline.ts';
+import { evaluateCommand } from './evaluation.ts';
 import { recipeCommand } from './recipes.ts';
 import { isLiveCommand, live } from './live.ts';
 import { authCommand, profileCommand } from './settings.ts';
@@ -9,6 +10,10 @@ const usage = `Usage:
   decision simulate <recipe> --input <file|->
   decision test <recipe> [--cases <file|->]
   decision replay <evidence.jsonl> [--recipe <recipe>] [--allow-partial]
+  decision eval score --predictions <file> --gold <file> [--dataset <file> [--candidates <file>]]
+  decision eval compare [baseline.json] <current.json> [--baseline <file>]
+  Evaluation is offline. Both commands accept --config <file> and --require-pass.
+  Omit --gold only when supplying a dataset. Compare accepts a baseline from its config.
 
 Recipe registry:
   decision recipe add <path> [--name <alias>] [--scope project|global] [--mode link|copy] [--include-tests]
@@ -67,6 +72,7 @@ Only --execute can call TypeSafe. A credential never grants permission to send f
   --retries <0|1|2>      Extra attempts for safe failures only (default: 2)`;
 
 async function dispatch(args: string[]) {
+  if (args[0] === 'eval') return evaluateCommand(args.slice(1));
   if (args[0] === 'recipe') return recipeCommand(args.slice(1));
   if (args[0] === 'auth') return authCommand(args.slice(1));
   if (args[0] === 'profile') return profileCommand(args.slice(1));
@@ -95,6 +101,9 @@ if (args.includes('--help') || args.includes('-h')) {
     else if (result.status === 'cancelled') process.exitCode = 130;
     else if (result.status === 'partial') process.exitCode = 3;
     else if ('failed' in result && result.failed > 0) process.exitCode = 1;
+    else if ('gate' in result && args.includes('--require-pass') && result.gate.status !== 'passed') {
+      process.exitCode = result.gate.status === 'not_configured' ? 2 : 6;
+    }
   } catch {
     console.log(JSON.stringify(failure('INTERNAL_ERROR', 'Unexpected command failure.')));
     process.exitCode = 1;

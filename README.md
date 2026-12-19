@@ -283,12 +283,41 @@ A provider declares `name`, `models`, `capabilities` (`probability`, `choice`, `
 
 Only return `TEMPORARY_FAILURE` when retrying is known to be safe. Return `EXECUTION_UNKNOWN` if the request may have run. The runtime owns retries and cancellation. The provider owns its credentials and transport; do not combine it with `apiKey` or `fetch`. Previews show the body passed to the adapter, not its downstream HTTP request. Replay uses recorded judgments without executing adapter code. Neither the CLI nor Recipe files load plugins.
 
+## Evaluate saved predictions offline (v0.4 source preview)
+
+`eval score` compares predictions with reference answers, also called Gold. It does not call a model or read a profile. `eval compare` pairs two saved JSON reports by case ID and checks whether the inputs, answers, and metric definitions match. Both commands default to JSON and support `--format table` and `--format text` for reading results.
+
+From the source checkout, score the [baseline](./examples/evaluation/baseline.jsonl) and [candidate](./examples/evaluation/candidate.jsonl) against the same [Gold](./examples/evaluation/gold.jsonl):
+
+```sh
+reports=$(mktemp -d)
+for name in baseline candidate; do
+  pnpm -s decision eval score --predictions "examples/evaluation/$name.jsonl" \
+    --gold examples/evaluation/gold.jsonl --dataset examples/evaluation/dataset.yaml \
+    --candidates examples/knowledge-search/input.json > "$reports/$name.json"
+done
+pnpm -s decision eval compare "$reports/baseline.json" "$reports/candidate.json" \
+  --config examples/evaluation/gates.yaml --format table
+```
+
+Both versions score **50% on Hit@1**. The candidate fixes `stock` but breaks `git`. The [example gate](./examples/evaluation/gates.yaml) permits zero Hit@1 regressions, so the report says `failed`. Add `--require-pass` to exit `6` on failure or inconclusive evidence, or `2` if no gates were configured. The flag never changes the scores. Reports are not automatically promoted to baselines.
+
+### Input and interpretation
+
+- Use JSON/YAML arrays or JSONL files with unique string `id` values. Without a dataset, the Gold file defines the case list. Predictions need no model-specific metadata. For example, `{"id":"q1","ranked_ids":["a","b"]}` can be scored against `{"id":"q1","relevant_ids":["b"]}`.
+- `relevant_ids` is exhaustive; `[]` explicitly means no correct candidate. Use `relevance: {a: 0, b: 2}` for grades. Unlisted candidates are unknown unless `complete: true`. An unlabeled first result and a known relevant second result give unknown Hit@1 but a positive Hit@3. Empty rankings, missing predictions, failed executions, and unlabeled cases are counted separately.
+- Other pairs use `decision` (`accepted`, `rejected`, `uncertain`), `choice`, unordered `labels`, or a numeric `score` with either an exact value or an inclusive range in Gold. An unavailable metric is `null`, not zero. Each metric includes its denominator, unknown count and coverage.
+- `--config` for scoring accepts `k` (default `[1, 3]`), `relevance_threshold` (default `1`) and `gates`. Comparison gates support `minimum`, `min_coverage`, `max_drop`, and `max_regressions`, each keyed by metric name. To reuse a saved baseline, set `baseline` relative to the comparison config and pass only the current report. `--baseline <file>` overrides this setting.
+- An optional [dataset](./examples/evaluation/dataset.yaml) declares `split: development` or `holdout`, case IDs, context, and either shared candidates or per-case `items`. Use `expected` inline or a separate Gold entry for each case, never both. Compute `inputFingerprint({ context, items })` when generating predictions and save it as `input_fingerprint`. Missing fingerprints allow exploratory scoring, not a formal relative pass. Appended cases affect absolute gates; relative checks use the original cases only.
+
+The SDK exports `scorePredictions(predictions, gold, options?)`, `scoreDataset(dataset, predictions, gold?, options?)`, `inputFingerprint(input)` and `compareReports(baseline, current, gates?)`. These functions work on objects. Store the JSON score report, not a rendered table, for comparison.
+
 ## Planned features
 
 | Task | Planned entry points |
 | --- | --- |
 | Export criteria and rules as YAML or JSON | `--export-recipe` |
-| Score results against reference answers and find improvements or regressions | `eval` · `eval score` · `eval compare` |
+| Generate predictions from a Recipe and evaluate in one command | `eval run` · `eval` |
 
 ## What goes into a Recipe?
 
