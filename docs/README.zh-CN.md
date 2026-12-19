@@ -22,6 +22,10 @@ printf '%s\n' '"The search API takes eight seconds."' | \
 
 使用 SDK 时，在项目内执行 `npm install @decision-cli/decision`。下文使用 `pnpm -s decision` 或 `examples/` 的示例需要源码仓库。全局安装后可直接执行 `decision`，并指定自己的文件。
 
+## Agent 技能
+
+[Decision 技能](../skills/decision/SKILL.md)指导 Agent 离线测试规则、预览请求、按授权执行、回放和评估。兼容的 Agent 可通过本仓库中的 `.agents/skills/decision` 发现它。其他技能库可通过 vendor 固定 Git 版本，复制或同步完整的 `skills/decision/` 目录。CLI 需要单独安装，请在使用 Decision 的项目中运行，不要在 vendor 目录中运行。
+
 ## 离线试用
 
 在仓库根目录用 Node.js 24 运行示例。无需安装依赖、配置 API Key 或联网。

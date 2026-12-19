@@ -22,6 +22,10 @@ printf '%s\n' '"The search API takes eight seconds."' | \
 
 For the SDK, install `npm install @decision-cli/decision` in your project. The examples below that use `pnpm -s decision` or `examples/` assume a source checkout. With the global CLI, use `decision` directly and provide your own files.
 
+## Agent skill
+
+The [Decision skill](./skills/decision/SKILL.md) guides agents through offline rule tests, request previews, authorized execution, replay and evaluation. Compatible agents can discover it in this checkout via `.agents/skills/decision`. To vendor it elsewhere, copy or sync the entire `skills/decision/` directory from a pinned Git revision. Install the CLI separately and run it from your project, not the vendor directory.
+
 ## Try it offline
 
 From the repository root, run the example with Node.js 24. It needs no package installation, API key, or network access.
