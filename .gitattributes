@@ -1,0 +1,2 @@
+# The legacy evidence digest covers literal LF bytes, including on Windows.
+/tests/fixtures/*.jsonl text eol=lf

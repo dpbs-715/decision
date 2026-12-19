@@ -409,6 +409,32 @@ For search, the context is the query and each item is a note. For issue triage, 
 - Declarative Recipes cannot run arbitrary scripts. An incompatible model or failed request must not silently switch providers.
 - Recording evidence is opt-in. Raw input, images, and credentials are excluded by default. Reference answers are for scoring only, never for model judgments.
 
+## Compatibility and exit codes
+
+This checkout is undergoing stability testing, not a 1.0 release. Check `decision --version` (or `-v`) for the installed package version. Pin an exact beta for automated consumers. A source checkout may contain changes beyond the published package; record the Git revision when testing source builds.
+
+| Contract | Version and compatibility |
+| --- | --- |
+| SDK | Public ESM exports and TypeScript types follow the npm package version. Import from `@decision-cli/decision`, not internal `dist` paths. Check the result's `status` before reading its fields. |
+| CLI | JSON and JSONL follow the package version. Read stdout, allow additional output fields and match `status` and `error.code`, not English messages. JSONL execution emits `item` records and a final `summary`; a stream without a summary is incomplete. Help, version, table and text are for humans. |
+| Recipe | `schema_version: '1'` is the format. `version` is the author's business revision. The schema is exported at `@decision-cli/decision/schemas/recipe.v1.json`. |
+| Evidence | Ordinary runs use numeric header `version: 1`; evaluation uses `version: 'evaluation-v1'`. Use the matching reader. Old ordinary v1 files without a provider mean TypeSafe. Keep the original JSONL bytes and final newline, including for partial replay. |
+| Prediction and Gold | v1 is the strict record format described above, without a per-row version key. Keep IDs stable and unique. Do not invent missing fields, scores or input fingerprints. |
+| Evaluation | Datasets, score reports and comparison reports use `schema_version: '1'`. Compare intact scores using the same split, inputs, answers and metric definitions. A successful evaluation is not necessarily a passing gate. |
+
+Do not rewrite version tags to bypass validation. For an incompatible definition or format, keep the original artifact and regenerate it using the appropriate producer. Evidence checksums detect changes; they do not prove who produced a file.
+
+| Exit | Meaning |
+| ---: | --- |
+| 0 | Completed, including negative or uncertain business answers. Without `--require-pass`, gate failure alone is not an execution error. |
+| 1 | Failed execution, failed assertion, output/write failure or internal error. |
+| 2 | Invalid arguments, input or configuration, including `--require-pass` without gates. |
+| 3 | Partial results or partial replay. |
+| 4 | Field authorization, credential or access failure. |
+| 5 | Overall deadline exceeded, not an individual request timeout. |
+| 6 | Completed evaluation with `--require-pass` and a failed or inconclusive gate. |
+| 130 | Cancelled by Ctrl+C. |
+
 ## Development
 
 Use Node.js 24 and pnpm 10 for development:
@@ -421,6 +447,17 @@ pnpm build
 ```
 
 The default tests use synthetic examples and injected transports. They do not require a TypeSafe account.
+
+Run these acceptance checks separately from a source checkout:
+
+```sh
+pnpm verify:package
+pnpm verify:batch
+```
+
+The package check uses `npm pack`, checks the exact file list and installs the tarball with pnpm in a temporary consumer project. It needs cached dependency metadata and packages for offline installation. It runs the CLI, compiles an external TypeScript consumer and exercises the installed SDK. Packaging stops if `dist` contains stale outputs; inspect unexpected files before removing them. Nothing is published.
+
+The batch check starts five separate Node processes with a 256 MiB V8 old-space limit. Each processes 10,000 synthetic items at concurrency 8, streams in input order, records evidence and replays it. The reported peak RSS is whole-process memory, not just the JS heap. Timing excludes network and model latency. Streaming still retains the input plan and aggregate result.
 
 Use English for all repository content outside `docs/`. Keep both READMEs in sync when changing examples or supported features.
 

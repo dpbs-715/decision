@@ -37,7 +37,9 @@
   "scripts": {
     "decision": "node src/cli/index.ts",
     "build": "tsc -p tsconfig.build.json",
-    "prepack": "npm run build",
+    "prepack": "npm run build && node scripts/check-dist.mjs",
+    "verify:package": "node scripts/verify-package.mjs",
+    "verify:batch": "pnpm build && node scripts/verify-batch.mjs",
     "prepublishOnly": "npm run typecheck && npm test",
     "test": "node --test tests/*.test.ts",
     "typecheck": "tsc --noEmit"

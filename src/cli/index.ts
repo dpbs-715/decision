@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+import { findPackageJSON } from 'node:module';
 import { failure } from '../core/result.ts';
 import { offline } from './offline.ts';
 import { evaluateCommand } from './evaluation.ts';
@@ -7,6 +9,8 @@ import { isLiveCommand, live } from './live.ts';
 import { authCommand, profileCommand } from './settings.ts';
 
 const usage = `Usage:
+  decision --help | -h
+  decision --version | -v
   decision simulate <recipe> --input <file|->
   decision test <recipe> [--cases <file|->]
   decision replay <evidence.jsonl> [--recipe <recipe>] [--allow-partial]
@@ -96,7 +100,9 @@ async function dispatch(args: string[]) {
 // A closed pipe also emits an error event after the write callback rejects.
 process.stdout.on('error', () => { process.exitCode = 1; });
 const args = process.argv.slice(2);
-if (args.includes('--help') || args.includes('-h')) {
+if (args.length === 1 && (args[0] === '--version' || args[0] === '-v')) {
+  console.log(JSON.parse(readFileSync(findPackageJSON(import.meta.url)!, 'utf8')).version);
+} else if (args.includes('--help') || args.includes('-h')) {
   console.log(usage);
 } else {
   try {
