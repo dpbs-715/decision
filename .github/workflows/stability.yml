@@ -44,9 +44,17 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends dbus-x11 gnome-keyring
+          sudo apt-get install -y --no-install-recommends dbus-x11 gnome-keyring libglib2.0-bin
+
+          # D-Bus captures the activation environment when the session starts.
+          session_dir=$(mktemp -d)
+          trap 'rm -rf -- "$session_dir"' EXIT
+          export HOME="$session_dir" XDG_RUNTIME_DIR="$session_dir/run" XDG_DATA_HOME="$session_dir/data"
+          unset GNOME_KEYRING_CONTROL
+          mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME"
           dbus-run-session -- bash -eu -o pipefail -c '
-            export XDG_RUNTIME_DIR=$(mktemp -d)
             head -c 32 /dev/urandom | base64 | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            # The daemon forks before registering its bus name. Wait without activating a second daemon.
+            gdbus wait --session --timeout 15 org.freedesktop.secrets
             node scripts/verify-keyring.mjs --temporary-entry
           '
