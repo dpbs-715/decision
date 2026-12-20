@@ -3,36 +3,16 @@ import { failure, type Failure } from '../core/result.ts';
 import type { ClientConfig, Transport } from '../runtime/types.ts';
 import {
   probability, readDistribution, tokens, type Adapter, type JevQuestion, type ProviderAnswer,
-  type ProviderQuestion, type RequestBody,
+  type PreparedRequest, type ProviderRequest, type RequestBody,
 } from './contract.ts';
+import { endpoint, origin, supportedModel } from './jev-models.ts';
+import { packJev, questionFor } from './jev-questions.ts';
 
-const origin = 'https://api.typesafe.ai';
-export const endpoint = `${origin}/v1/systemone`;
 const maxBodyBytes = 32 * 1024 * 1024;
 const maxReferenceBytes = 65_536;
 const referenceBytes = 40; // <image:32-hex-digits> in @typesafe-ai/sdk 0.7
 const multipartEnvelopeBytes = 256;
 const multipartAssetBytes = 512; // Conservative allowance for JSON metadata, part headers and boundary.
-const models = new Set(['jev-1.13.0', 'jev-1.14.0', 'jev-1.16.0', 'jev-latest', 'jev-preview']);
-export const supportedModel = (model: string) => models.has(model);
-
-function questionFor(judgment: ProviderQuestion): JevQuestion | Failure {
-  const instructions = judgment.question;
-  switch (judgment.type) {
-    case 'probability':
-      return { type: 'noul', instructions, ...(judgment.criteria && { criteria: { ...judgment.criteria } }) };
-    case 'choice':
-      if (judgment.options.length > 255) return failure('INCOMPATIBLE_MODEL', 'Jev accepts at most 255 choices.');
-      return { type: 'choice', instructions, criteria: Object.fromEntries(judgment.options.map((name) => [name, null])) };
-    case 'score': {
-      const { levels, scale } = judgment;
-      if (!levels || levels.length > 10 || levels.length !== scale.max - scale.min + 1) {
-        return failure('INCOMPATIBLE_MODEL', 'Jev requires 2 to 10 score descriptions, one per unit of the scale.');
-      }
-      return { type: 'score', instructions, criteria: [levels[0]!, levels[1]!, ...levels.slice(2)] };
-    }
-  }
-}
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -105,6 +85,18 @@ export function jevAdapter(config: ClientConfig): Adapter | Failure {
   const { model } = config;
   if (!supportedModel(model)) return failure('INCOMPATIBLE_MODEL', 'Select a supported Jev model.');
   let send: ReturnType<typeof createJev>;
+  function request(body: RequestBody, definitions: ProviderRequest['questions']): PreparedRequest {
+    return { body, async send(signal, timeoutMs) {
+      const response = await send(body, signal, timeoutMs);
+      if (response.status === 'success') {
+        for (const [key, answer] of response.values) {
+          const definition = definitions[key]!;
+          if (definition.type === 'score' && typeof answer.value === 'number') answer.value += definition.scale.min;
+        }
+      }
+      return response;
+    } };
+  }
   return {
     target: { provider: 'typesafe', model, endpoint }, maxBytes: maxBodyBytes,
     imageFormats: ['png', 'jpeg'], minImageSide: 280, experimentalImages: true,
@@ -126,19 +118,12 @@ export function jevAdapter(config: ClientConfig): Adapter | Failure {
         if ('error' in question) return question;
         questions[key] = question;
       }
-      return (state) => {
-        const body = { model, state, questions };
-        return { body, async send(signal, timeoutMs) {
-          const response = await send(body, signal, timeoutMs);
-          if (response.status === 'success') {
-            for (const [key, answer] of response.values) {
-              const definition = definitions[key]!;
-              if (definition.type === 'score' && typeof answer.value === 'number') answer.value += definition.scale.min;
-            }
-          }
-          return response;
-        } };
-      };
+      return (state) => request({ model, state, questions }, definitions);
+    },
+    batch(input) {
+      const packed = packJev(model, input);
+      if (!Array.isArray(packed)) return packed;
+      return packed.map(({ body, definitions, ...mapping }) => ({ ...request(body, definitions), ...mapping }));
     },
   };
 }

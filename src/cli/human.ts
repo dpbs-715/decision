@@ -127,7 +127,7 @@ function linesFor(result: Report, format: Format): string[] {
     const lines = [`${result.kind}: ${result.status}`];
     const { execution } = result;
     if (execution) {
-      lines.push(`${execution.provider} / ${execution.model}  items=${execution.succeeded}/${execution.total} requests=${execution.requests.length}`);
+      lines.push(`${execution.provider} / ${execution.model}  items=${execution.succeeded}/${execution.total} judgments=${execution.judgment_count} requests=${execution.requests.length}`);
       if (execution.record) lines.push(`Record: ${execution.record}`);
     }
     if (result.kind === 'predictions') {
@@ -149,6 +149,7 @@ function linesFor(result: Report, format: Format): string[] {
     if ('execution' in result && result.execution) {
       const { total, succeeded, failures, not_started, cancelled } = result.execution;
       lines.push(`total=${total} succeeded=${succeeded} failed=${failures.length} cancelled=${cancelled} not_started=${not_started}`);
+      lines.push(`judgments=${result.execution.judgment_count} requests=${result.execution.requests.length}`);
       lines.push(...render(failures.map(({ index, id, code }) => ({ index, id, error: code })), format));
       if (result.completed?.length) {
         lines.push('Completed judgments:', ...render(result.completed.map((row) => resultCells(row, [])), format));
@@ -167,17 +168,18 @@ function linesFor(result: Report, format: Format): string[] {
   if (result.source === 'preview') {
     const { target, total, requests, schedule } = result;
     return [
-      `Preview: ${target.provider} / ${target.model}  total=${total} requests=${requests.length}`,
+      `Preview: ${target.provider} / ${target.model}  total=${total} judgments=${result.judgment_count} requests=${requests.length}`,
       `Target: ${target.endpoint}`, `Required: ${result.required_fields.join(', ')}`,
       ...(result.image_fields ? [`Images${result.experimental_images ? ' (experimental)' : ''}: ${result.image_fields.join(', ')}`] : []),
       `Excluded: ${result.excluded_fields.join(', ') || '-'}`, `Schedule: ${pairs(schedule)}; context limit: ${result.context_limit}`,
-      ...render(requests.map(({ index, body }) => ({ index, state: pairs(body.state), questions: pairs(body.questions) })), format),
+      ...render(requests.map(({ index, indices, body }) => ({ index: indices?.join(',') ?? index, state: pairs(body.state), questions: pairs(body.questions) })), format),
     ];
   }
   const lines = [`${result.source}: ${result.status}  total=${result.total} completeness=${result.completeness}`];
   if (result.source === 'model') {
     const versions = new Set(result.requests.map(({ model }) => model ?? 'unknown'));
     lines.push(`${result.provider} / ${result.model}  actual=${[...versions].join(', ')}  succeeded=${result.succeeded} failed=${result.failures.length}`);
+    lines.push(`judgments=${result.judgment_count} requests=${result.requests.length}`);
     if (result.record) lines.push(`Record: ${result.record}`);
   }
   if (result.source === 'replay') {

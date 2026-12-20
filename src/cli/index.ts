@@ -80,7 +80,11 @@ Only --execute can call TypeSafe. A credential never grants permission to send f
   --record <file>        Exclusively create a JSONL evidence file before execution
   --record-dir <dir>     Generate a unique file in an existing directory instead
   --best-effort          Return successful items if some fail
-  --concurrency <n>      Concurrent items, 1–32 (default: 1)
+  --batch-size <n|auto>  Jev candidates per request (default: 1); identical scalar bindings only
+  --token-rate-limit <n> Estimated input tokens per second for native batches, including retries
+  --concurrency <n|auto> Concurrent items or native batches, 1–32 (default: 1)
+                         Auto limits (batch / workers): up to 100 items 30/4, up to 300 50/8, above 300 100/16.
+                         Each auto option is independent. Check the resolved schedule with --preview.
   --rate-limit <n>       Requests per second, including retries
   --timeout <duration>   Per-attempt timeout, e.g. 500ms or 10s (default: 10s)
   --deadline <duration>  Total execution budget including waits, e.g. 2m

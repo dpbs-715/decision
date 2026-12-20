@@ -12,7 +12,7 @@ export type Questions = Pick<Recipe, 'input' | 'judgments'>;
 
 const common: readonly (keyof RunOptions)[] = [
   'allowFields', 'allowImages', 'allowImageFiles', 'idField', 'returnFields', 'mode', 'retries', 'record', 'recordDir',
-  'concurrency', 'rateLimit', 'timeoutMs', 'deadlineMs', 'signal', 'onItem', 'order',
+  'concurrency', 'rateLimit', 'tokenRateLimit', 'batchSize', 'timeoutMs', 'deadlineMs', 'signal', 'onItem', 'order',
 ];
 const selection = ['fields', 'imageFields'] as const;
 const numeric = ['threshold', 'accept', 'reject'] as const;

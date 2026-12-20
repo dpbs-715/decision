@@ -37,7 +37,7 @@ function readEvidence(path: string) {
   const header = records[0];
   const footer = records.at(-1);
   const total = records.length - 2;
-  if (!isRow(header) || header.type !== 'header' || header.version !== evidenceVersion(header.evaluation) ||
+  if (!isRow(header) || header.type !== 'header' || header.version !== evidenceVersion(header.evaluation, header.batch_size) ||
       typeof header.task !== 'string' || typeof header.model !== 'string' || header.total !== total ||
       !isRow(footer) || footer.type !== 'footer' || footer.task !== header.task || footer.total !== total ||
       typeof footer.status !== 'string' || !['success', 'failed', 'partial', 'cancelled', 'timed_out'].includes(footer.status) ||
@@ -50,11 +50,14 @@ function readEvidence(path: string) {
   // Older v1 records predate custom providers and were exclusively TypeSafe runs.
   const provider = header.provider === undefined ? 'typesafe' : header.provider;
   if ((provider !== 'typesafe' && !validProviderName(provider)) || !validModelId(header.model)) return invalid();
+  const batchSize = header.batch_size;
+  if (batchSize !== undefined && (provider !== 'typesafe' || typeof batchSize !== 'number' ||
+      !Number.isSafeInteger(batchSize) || batchSize < 2)) return invalid();
   const original = prepareRecipe(header.recipe);
   if (original.status === 'failed') return invalid();
   const expected = fingerprints(original.recipe);
   if (Object.entries(expected).some(([key, hash]) => header[key] !== hash)) return invalid();
-  return { status: 'success' as const, provider, model: header.model, total, original, expected, footer,
+  return { status: 'success' as const, provider, model: header.model, total, original, expected, footer, batchSize,
     evaluation: header.evaluation, requests: footer.requests as unknown[], items: records.slice(1, -1) };
 }
 
@@ -102,6 +105,7 @@ export function restoreRows(path: string, replacement: unknown, options: ReplayO
     return failure('INCOMPATIBLE_EVIDENCE', 'The judgment definition changed. Recompute it before replaying.');
   }
 
+  const namespaces = evaluation?.cases.flatMap(({ count }) => Array<Set<string>>(count).fill(new Set<string>()));
   const actual = new Set<string | null>();
   const answered = new Set<number>();
   const attempted = new Set<number>();
@@ -109,17 +113,24 @@ export function restoreRows(path: string, replacement: unknown, options: ReplayO
     if (!isRow(request) || typeof request.index !== 'number' || !Number.isInteger(request.index) ||
         request.index < 0 || request.index >= total || typeof request.attempts !== 'number' ||
         !Number.isSafeInteger(request.attempts) || request.attempts < 1) return invalid();
-    attempted.add(request.index);
+    const start = request.index;
+    const indices = file.batchSize === undefined ? [start] : request.indices;
+    if (file.batchSize === undefined && request.indices !== undefined) return invalid();
+    if (!Array.isArray(indices) || !indices.length || indices.length > (file.batchSize ?? 1)) return invalid();
+    for (const [offset, index] of indices.entries()) {
+      if (index !== start + offset || index >= total || namespaces?.[index] !== namespaces?.[start] ||
+          (file.batchSize !== undefined && attempted.has(index))) return invalid();
+      attempted.add(index);
+    }
     if (request.model === undefined) continue;
     if (request.model !== null && !validModelId(request.model)) return invalid();
     if (provider === 'typesafe' && (!request.model || !/^jev-\d+\.\d+\.\d+$/.test(request.model) ||
         (model !== 'jev-latest' && model !== 'jev-preview' && request.model !== model))) return invalid();
-    answered.add(request.index);
+    for (const index of indices) answered.add(index);
     actual.add(request.model);
   }
   // File order is completion order. Identity is scoped by the original index, not by line number.
   const ids = new Set<string>();
-  const namespaces = evaluation?.cases.flatMap(({ count }) => Array<Set<string>>(count).fill(new Set<string>()));
   const itemIds: (string | undefined)[] = [];
   const seen = new Set<number>();
   const rows: ResultRow[] = [];

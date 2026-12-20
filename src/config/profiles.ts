@@ -1,5 +1,5 @@
 import { failure, type Failure } from '../core/result.ts';
-import { supportedModel } from '../providers/jev.ts';
+import { supportedModel } from '../providers/jev-models.ts';
 import type { ClientConfig } from '../runtime/types.ts';
 import { builtIn, resolveCredential, validSource } from '../security/credentials.ts';
 import { fieldPaths, isRow } from '../security/fields.ts';

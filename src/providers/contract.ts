@@ -13,10 +13,12 @@ export interface ProviderRequest {
 }
 
 // Keep the TypeSafe preview wire format distinct from a host provider's business-scale questions.
+export type ScalarFields = Record<string, string | number | boolean>;
+type Instructions = string | { question: string; candidate: ScalarFields };
 export type JevQuestion =
-  | { type: 'noul'; instructions: string; criteria?: { true: string; false: string } }
-  | { type: 'choice'; instructions: string; criteria: Record<string, null> }
-  | { type: 'score'; instructions: string; criteria: readonly [string, string, ...string[]] };
+  | { type: 'noul'; instructions: Instructions; criteria?: { true: string; false: string } }
+  | { type: 'choice'; instructions: Instructions; criteria: Record<string, null> }
+  | { type: 'score'; instructions: Instructions; criteria: readonly [string, string, ...string[]] };
 export interface RequestBody {
   model: string;
   state: ProviderRequest['state'];
@@ -54,6 +56,19 @@ export interface PreparedRequest {
   send(signal: AbortSignal, timeoutMs: number): Promise<AttemptResult>;
 }
 export type BuildRequest = (state: ProviderRequest['state']) => PreparedRequest;
+export interface AnswerTarget { key: string; name: string; offset: number }
+export interface BatchInput {
+  state: ScalarFields;
+  candidates: ScalarFields[];
+  questions: { name: string; definition: ProviderQuestion }[];
+  batchSize: number;
+  tokenRateLimit?: number;
+}
+export interface PreparedBatch extends PreparedRequest {
+  count: number;
+  answers: AnswerTarget[];
+  estimatedTokens: number;
+}
 export interface Adapter {
   target: { provider: string; model: string; endpoint: string };
   maxBytes?: number;
@@ -62,6 +77,7 @@ export interface Adapter {
   experimentalImages?: boolean;
   imageOverhead?(count: number): number | Failure;
   prepare(questions: ProviderRequest['questions']): BuildRequest | Failure;
+  batch?(input: BatchInput): PreparedBatch[] | Failure;
   connect?(): Failure | undefined;
 }
 

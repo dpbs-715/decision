@@ -40,7 +40,7 @@ export function exportRecipe(source: ExportSource): ExportResult {
     return 'error' in definition ? definition : portableRecipe(definition);
   }
   const { command, options = {} } = source;
-  if (!shortcuts.includes(command) || !isRow(options)) return invalid;
+  if (!shortcuts.includes(command) || !isRow(options) || 'batchSize' in options || 'concurrency' in options || 'tokenRateLimit' in options) return invalid;
   const needsQuestion = command !== 'rank' && command !== 'classify';
   if (Object.keys(source).some((key) => key !== 'command' && key !== 'options' && !(needsQuestion && key === 'question'))) return invalid;
   const definition = shortcutDefinition(command, 'question' in source ? source.question : '', options);

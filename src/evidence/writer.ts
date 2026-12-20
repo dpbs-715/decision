@@ -17,8 +17,9 @@ export function openEvidence(plan: ExecutionPlan, evaluation?: EvaluationManifes
   let writer: Writer | undefined;
   try {
     writer = new Writer(path, task);
+    const batch_size = plan.summary.schedule.batch_size;
     writer.append({
-      type: 'header', version: evidenceVersion(evaluation), task, total: plan.items.length,
+      type: 'header', version: evidenceVersion(evaluation, batch_size), batch_size, task, total: plan.summary.total,
       provider: plan.summary.target.provider, model: plan.summary.target.model,
       recipe: plan.recipe, ...fingerprints(plan.recipe), evaluation,
     });

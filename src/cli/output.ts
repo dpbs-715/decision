@@ -1,5 +1,5 @@
 import type { Output, ResultRow } from '../core/types.ts';
-import type { RunResult } from '../runtime/types.ts';
+import type { RunResult, RunStats } from '../runtime/types.ts';
 
 // Await the write callback so a slow pipe holds a scheduler slot rather than queuing unbounded output.
 export function writeLine(value: unknown): Promise<void> {
@@ -24,12 +24,16 @@ export function* buckets(output: Output): Generator<[string[], ResultRow[]]> {
   }
 }
 
+function requestCounts({ judgment_count, requests }: RunStats) {
+  return { judgment_count, request_count: requests.length, attempts: requests.reduce((n, r) => n + r.attempts, 0) };
+}
+
 export async function renderJsonl(result: RunResult, streamed: boolean) {
   if ('error' in result) {
     if (!result.execution) return { type: 'summary', ...result };
     const { total, succeeded, failures, not_started, cancelled, record } = result.execution;
     return { type: 'summary', status: result.status, error: result.error, total, succeeded,
-      failed: failures.length, not_started, cancelled, record, execution: { model: result.execution.model } };
+      failed: failures.length, not_started, cancelled, record, ...requestCounts(result.execution), execution: { model: result.execution.model } };
   }
   if (!streamed) {
     for (const [group, rows] of buckets(result)) {
@@ -38,5 +42,5 @@ export async function renderJsonl(result: RunResult, streamed: boolean) {
     for (const item of result.failures) await writeLine({ type: 'item', status: 'failed', ...item });
   }
   const { status, source, model, total, succeeded, completeness, failures, record } = result;
-  return { type: 'summary', status, source, model, total, succeeded, failed: failures.length, completeness, record };
+  return { type: 'summary', status, source, model, total, succeeded, failed: failures.length, completeness, record, ...requestCounts(result) };
 }

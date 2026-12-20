@@ -20,8 +20,10 @@ export type StreamItem = { type: 'item' } & (
   | ({ status: 'failed' } & ItemFailure)
 );
 export interface SchedulingOptions {
-  concurrency?: number;
+  /** Max concurrent items or batches. 'auto' selects 4, 8 or 16; omitted means 1. */
+  concurrency?: number | 'auto';
   rateLimit?: number;
+  tokenRateLimit?: number;
   timeoutMs?: number;
   deadlineMs?: number;
   signal?: AbortSignal;
@@ -29,6 +31,8 @@ export interface SchedulingOptions {
   order?: 'input' | 'completion';
 }
 export interface RunOptions extends SchedulingOptions {
+  /** Jev candidate limit per request. 'auto' selects 30, 50 or 100; omitted means per-item. */
+  batchSize?: number | 'auto';
   idField?: string;
   returnFields?: readonly string[];
   allowFields?: readonly string[];
@@ -66,12 +70,15 @@ export type RankOptions = ThresholdOptions;
 
 export interface PreviewRequest {
   index: number;
+  indices?: number[];
+  estimated_tokens?: number;
   fields: string[];
   body: Omit<PreparedRequest['body'], 'state'> & { state: Record<string, string | number | boolean | ImagePreview> };
 }
 export interface PlanSummary {
   target: Adapter['target'];
   total: number;
+  judgment_count: number;
   required_fields: string[];
   image_fields?: string[];
   experimental_images?: true;
@@ -79,7 +86,10 @@ export interface PlanSummary {
   context_limit: 'unverified';
   schedule: {
     concurrency: number;
+    effective_concurrency?: number;
     rate_limit: number | null;
+    batch_size?: number;
+    token_rate_limit?: number;
     timeout_ms: number;
     deadline_ms: number | null;
     stream_order: 'completion' | 'input' | null;
@@ -90,12 +100,15 @@ export type PreviewResult = (Failure & { plan?: PlanSummary }) | (PlanSummary & 
   status: 'success'; source: 'preview'; requests: PreviewRequest[];
 });
 
+type Distributions = Record<string, { confidence?: number; probabilities?: Record<string, number> }>;
 export interface RequestStats {
   index: number;
+  indices?: number[];
   attempts: number;
   model?: string | null;
   usage?: ProviderUsage;
-  distributions?: Record<string, { confidence?: number; probabilities?: Record<string, number> }>;
+  distributions?: Distributions;
+  item_distributions?: Record<number, Distributions>;
 }
 export interface ItemFailure {
   index: number;
@@ -108,6 +121,7 @@ export interface RunStats {
   model: string;
   total: number;
   succeeded: number;
+  judgment_count: number;
   record?: string;
   failures: ItemFailure[];
   requests: RequestStats[];

@@ -8,9 +8,15 @@ export const flag = { type: 'boolean', multiple: true } as const;
 export const executionFlags = {
   project: text, model: text, profile: text, auth: text, 'allow-fields': text, 'allow-images': text, record: text, 'record-dir': text,
   preview: flag, execute: flag, retries: text, 'best-effort': flag, concurrency: text, 'rate-limit': text, timeout: text, deadline: text,
+  'batch-size': text, 'token-rate-limit': text,
 };
 type Values = { [K in keyof typeof executionFlags]?: (typeof executionFlags)[K]['type'] extends 'string' ? string[] : boolean[] };
 export const list = (value: string) => value.split(',').map((field) => field.trim());
+
+function size(value: string) {
+  if (value === 'auto') return value;
+  return /^\d+$/.test(value) ? Number(value) : NaN;
+}
 
 function duration(value: string) {
   const match = /^(\d+)(ms|s|m)$/.exec(value);
@@ -23,7 +29,7 @@ export function executionSettings(values: Values) {
       (values.retries && !/^[012]$/.test(values.retries[0]!))) {
     return failure('INVALID_ARGUMENTS', 'Select --preview or --execute. Recording requires execution. Use zero to two retries.');
   }
-  for (const number of [values.concurrency?.[0], values['rate-limit']?.[0]]) {
+  for (const number of [values['rate-limit']?.[0], values['token-rate-limit']?.[0]]) {
     if (number !== undefined && !/^\d+$/.test(number)) return failure('INVALID_ARGUMENTS', 'Expected a positive integer limit.');
   }
   const project = discoverProject(values.project?.[0]);
@@ -37,7 +43,9 @@ export function executionSettings(values: Values) {
   const controller = new AbortController();
   const request: RunOptions = {
     signal: controller.signal,
-    ...(values.concurrency && { concurrency: Number(values.concurrency[0]) }),
+    ...(values.concurrency && { concurrency: size(values.concurrency[0]!) }),
+    ...(values['batch-size'] && { batchSize: size(values['batch-size'][0]!) }),
+    ...(values['token-rate-limit'] && { tokenRateLimit: Number(values['token-rate-limit'][0]) }),
     ...(values['rate-limit'] && { rateLimit: Number(values['rate-limit'][0]) }),
     ...(values.timeout && { timeoutMs: duration(values.timeout[0]!) }),
     ...(values.deadline && { deadlineMs: duration(values.deadline[0]!) }),

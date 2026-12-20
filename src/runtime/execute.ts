@@ -2,16 +2,16 @@ import { failure, type Failure } from '../core/result.ts';
 import type { ResultRow } from '../core/types.ts';
 import type { EvaluationManifest } from '../evidence/format.ts';
 import { openEvidence, recordFailure, type Writer } from '../evidence/writer.ts';
-import type { PreparedRequest } from '../providers/contract.ts';
-import type { ExecutionPlan, Plan, PlannedItem } from './plan.ts';
+import type { Association } from '../security/fields.ts';
+import type { ExecutionPlan, Plan, PlannedBatch } from './plan.ts';
 import { RunControl, schedule } from './schedule.ts';
 import type { RequestStats, RunResult, RunStats, StreamItem } from './types.ts';
 
 const maxRetryDelayMs = 60_000;
 
-async function sendWithRetry(send: PreparedRequest['send'], plan: ExecutionPlan, control: RunControl, stats: RequestStats) {
+async function sendWithRetry({ send, request }: PlannedBatch['requests'][number], { plan, control }: Task, stats: RequestStats) {
   for (;;) {
-    await control.permit();
+    await control.permit(request.estimated_tokens);
     if (control.stopped) return control.stopped;
     stats.attempts++;
     const response = await send(control.signal, plan.schedule.timeoutMs);
@@ -32,26 +32,35 @@ interface Task {
   execution: RunStats;
 }
 
-async function judge(item: PlannedItem, { plan, control, execution }: Task): Promise<ResultRow | Failure> {
-  const judgments = new Map<string, number | string>();
-  for (const { send, answers } of item.requests) {
-    const info: RequestStats = { index: item.index, attempts: 0 };
+async function judge(batch: PlannedBatch, task: Task) {
+  const { execution } = task;
+  const judgments = batch.items.map(() => new Map<string, number | string>());
+  for (const planned of batch.requests) {
+    const { index, indices } = planned.request;
+    const info: RequestStats = { index, ...(indices && { indices }), attempts: 0 };
     execution.requests.push(info);
-    const response = await sendWithRetry(send, plan, control, info);
+    const response = await sendWithRetry(planned, task, info);
     if (response.status === 'failed') return response;
     info.model = response.model;
     if (response.usage) info.usage = response.usage;
-    for (const { key, name } of answers) {
+    execution.judgment_count += response.values.size;
+    for (const { key, name, offset } of planned.answers) {
       const { value, ...details } = response.values.get(key)!;
-      judgments.set(name, value);
+      judgments[offset]!.set(name, value);
       if (details.probabilities || details.confidence !== undefined) {
-        info.distributions ??= Object.create(null) as NonNullable<RequestStats['distributions']>;
-        info.distributions[name] = details;
+        if (indices) {
+          info.item_distributions ??= {};
+          const member = indices[offset]!;
+          info.item_distributions[member] ??= Object.create(null);
+          info.item_distributions[member]![name] = details;
+        } else {
+          info.distributions ??= Object.create(null) as NonNullable<RequestStats['distributions']>;
+          info.distributions[name] = details;
+        }
       }
     }
   }
-  const row: ResultRow = { index: item.index, ...(item.id !== undefined && { id: item.id }), judgments: Object.fromEntries(judgments) };
-  return plan.policy.compute(row) ?? row;
+  return judgments;
 }
 
 function terminalStatus(reason: Failure) {
@@ -86,9 +95,7 @@ async function runItems(task: Task, writer?: Writer): Promise<RowResult> {
     }
   }
 
-  async function processItem(item: PlannedItem): Promise<StreamItem | undefined> {
-    const result = await judge(item, task);
-    if (control.stopped) return;
+  function finalize(item: Association, result: ResultRow | Failure): StreamItem | undefined {
     const { index, id, fields } = item;
     finalized.add(index);
     if ('error' in result) {
@@ -106,15 +113,38 @@ async function runItems(task: Task, writer?: Writer): Promise<RowResult> {
     if (plan.schedule.onItem) return { type: 'item', status: 'success', ...structuredClone(result) };
   }
 
+  async function processBatch(batch: PlannedBatch) {
+    const judged = await judge(batch, task);
+    if (control.stopped) return;
+    const events: StreamItem[] | undefined = plan.schedule.onItem ? [] : undefined;
+    for (const [offset, item] of batch.items.entries()) {
+      let result: ResultRow | Failure;
+      if (Array.isArray(judged)) {
+        if (control.stopped) break;
+        const { index, id } = item;
+        const row = { index, ...(id !== undefined && { id }), judgments: Object.fromEntries(judged[offset]!) };
+        result = plan.policy.compute(row) ?? row;
+      } else {
+        // A rejected or malformed request fails every member, even when strict mode stops peers.
+        result = judged;
+      }
+      const event = finalize(item, result);
+      if (event) events?.push(event);
+    }
+    return events;
+  }
+
   try {
-    await schedule(plan.items, plan.schedule, control, processItem);
+    await schedule(plan.batches, plan.schedule, control, processBatch);
     execution.requests = execution.requests.filter((info) => info.attempts > 0);
-    const started = new Set(execution.requests.map((info) => info.index));
-    for (const { index, id } of plan.items) {
-      if (finalized.has(index)) continue;
-      const status = started.has(index) ? 'cancelled' : 'not_started';
-      execution[status]++;
-      record((target) => target.append({ type: 'item', status, index, id }));
+    const started = new Set(execution.requests.flatMap((info) => info.indices ?? [info.index]));
+    for (const batch of plan.batches) {
+      for (const { index, id } of batch.items) {
+        if (finalized.has(index)) continue;
+        const status = started.has(index) ? 'cancelled' : 'not_started';
+        execution[status]++;
+        record((target) => target.append({ type: 'item', status, index, id }));
+      }
     }
     rows.sort((a, b) => a.index - b.index);
     execution.failures.sort((a, b) => a.index - b.index);
@@ -141,7 +171,8 @@ export async function execute(plan: Plan): Promise<RunResult> {
 export async function executeRows(plan: ExecutionPlan, evaluation?: EvaluationManifest): Promise<RowResult> {
   const { model, provider } = plan.summary.target;
   const execution: RunStats = {
-    source: 'model', provider, model, total: plan.items.length, succeeded: 0, failures: [], requests: [], not_started: 0, cancelled: 0,
+    source: 'model', provider, model, total: plan.summary.total, judgment_count: 0,
+    succeeded: 0, failures: [], requests: [], not_started: 0, cancelled: 0,
   };
   const control = new RunControl(plan.schedule);
   try {

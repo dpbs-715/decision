@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import type { Recipe } from '../recipes/recipe.ts';
 
 // A single-run v1 reader must never pool items from independent evaluation cases.
-export function evidenceVersion(evaluation: unknown) {
+export function evidenceVersion(evaluation: unknown, batchSize?: unknown) {
+  // Old readers only associate a request with its first index.
+  if (batchSize !== undefined) return evaluation === undefined ? 'batch-v1' : 'evaluation-batch-v1';
   return evaluation === undefined ? 1 : 'evaluation-v1';
 }
 

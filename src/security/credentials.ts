@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { parseEnv } from 'node:util';
 import { readUserFile, validName } from '../config/home.ts';
 import { failure, type Failure } from '../core/result.ts';
-import { endpoint } from '../providers/jev.ts';
+import { endpoint } from '../providers/jev-models.ts';
 
 const require = createRequire(import.meta.url);
 const service = `decision:typesafe:${endpoint}`;
