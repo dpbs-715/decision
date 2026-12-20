@@ -78,7 +78,7 @@ printf '%s\n' '[{"id":"a","title":"Atomic stock updates"},{"id":"b","title":"Git
     --model jev-1.16.0 --allow-fields context.query,item.title --retries 0 --preview
 ```
 
-1. Review the query, candidates and generated summaries. `--fields` selects text; `--allow-fields` permits exact **state paths only**. Strings use `item.text`. `--id-field` and `--return-fields` stay local.
+1. Review the query, candidates and generated summaries. `--fields` selects text; `--allow-fields` permits exact **state paths only**. Strings use `item.text`. `--id-field` stays local. `--return-fields` alone never sends data, but the same field can still be sent if separately selected and authorized.
 2. Inspect both `body.state` and `body.questions` in each planned request. **The field grant does not filter question text or criteria.** Check options, score levels and labels used in generated questions too. Never paste private input into a question to bypass field restrictions.
 3. Images are experimental. Obtain separate approval for images and local file reads before preview. Require `--allow-images` alongside `--allow-fields` and `--allow-image-file` for each local file. Review approved images and metadata; the preview hides pixels. Do not fetch remote images.
 4. Summarize the target, fields and count without copying private preview values into chat or logs. Never inspect credential files, print secrets or ask for a key in chat. Let the user configure credentials in their own terminal.
