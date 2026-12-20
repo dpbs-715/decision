@@ -1,6 +1,6 @@
 {
   "name": "@decision-cli/decision",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A CLI and TypeScript SDK for testing, running, and replaying model judgments with local decision rules.",
   "repository": {
     "type": "git",
@@ -15,7 +15,8 @@
     "dist/src/**/*.js",
     "dist/src/**/*.d.ts",
     "dist/schemas/recipe.v1.json",
-    "docs/README.zh-CN.md"
+    "docs/README.zh-CN.md",
+    "skills/decision/SKILL.md"
   ],
   "type": "module",
   "license": "MIT",

@@ -59,6 +59,12 @@ try {
   assert.equal(version.trim(), manifest.version);
   const cli = (args, options) => run(process.execPath, [join(installed, metadata.bin.decision), ...args], options);
   assert.match(cli(['--help']), /decision eval run/);
+  assert.match(readFileSync(join(installed, 'skills/decision/SKILL.md'), 'utf8'), /--batch-size auto --concurrency auto/);
+  const auto = JSON.parse(cli(['rank', 'test', '--input', '-', '--model', 'jev-1.16.0', '--preview',
+    '--allow-fields', 'context.query,item.text', '--batch-size', 'auto', '--concurrency', 'auto'], { input: '["A", "B"]' }));
+  assert.equal(auto.requests.length, 1);
+  assert.equal(auto.schedule.effective_concurrency, 1);
+  assert.deepEqual(auto.requests[0].body.questions.q1.instructions.candidate, { text: 'B' });
   const sample = resolve('examples/layout-review');
   assert.match(cli(['test', sample, '--format', 'table']), /passed=3 failed=0/);
   assert.match(cli(['test', sample, '--format', 'text']), /status=passed/);

@@ -1,7 +1,7 @@
 ---
 name: decision
 description: Use the Decision CLI or @decision-cli/decision SDK when the user requests Decision, an applicable trusted skill or rule requires it, or a trusted project workflow enables it for the current task. Covers semantic judgments, ranking supplied candidates, Recipes, replay and evaluation. Not for general advice, ordinary analysis, candidate collection or direct TypeSafe API development. Activation does not authorize model calls.
-compatibility: Node.js 24 or newer with Decision 1.x on PATH or the @decision-cli/decision SDK installed in the caller's project.
+compatibility: Node.js 24 or newer with Decision 1.x on PATH or the @decision-cli/decision SDK installed in the caller's project. Native and automatic batching require Decision 1.1 or later.
 ---
 
 # Decision
@@ -64,9 +64,26 @@ A completed suite can still have failed assertions. Inspect `failed` and the dif
 
 ## Plan requests and budget
 
-- Count items, judgments and requests separately. `rank` on 30 candidates plans 30 requests. Concurrency changes timing, not the count. Output limits apply after judgment.
-- Use `ask` or `run` for multiple judgments on one item. Only identical sets of state bindings (aliases and field paths) share a request. For 30 items with 3 judgments each, one shared field set per item gives 30 requests; three distinct sets give 90. Never merge items or expose extra fields to save calls.
-- Preview the whole batch. `requests.length` counts planned requests before retries, not actual attempts. For a hard attempt budget, use `--retries 0` (SDK: `retries: 0`) and stop if the plan exceeds the remaining allowance. After execution, sum `attempts` in the request stats when available.
+- Count items, judgments and requests separately (`total`, `judgment_count`, `requests.length` in current previews). By default `rank` on 30 candidates plans 30 requests. Concurrency changes timing, not the count. Output limits apply after judgment.
+- Use `ask` or `run` for multiple judgments. Only identical sets of state bindings (aliases and field paths) share a request. By default, for 30 items with 3 judgments each, one shared field set per item gives 30 requests; three distinct sets give 90.
+- Preview the whole batch. `requests.length` counts planned requests before retries, not actual attempts. For a hard attempt budget, use `--retries 0` (SDK: `retries: 0`) and stop if the plan exceeds the remaining allowance. After execution, sum `attempts` and `usage` once per request, not per candidate. Missing usage is unknown.
+
+### Native Jev batches (1.1+)
+
+For many candidates, check that `decision --help` supports `auto`. Preview this layout separately; switching modes changes what the model sees. Never silently replace unsupported batching with per-item calls.
+
+```sh
+printf '%s\n' '[{"id":"a","title":"Atomic stock updates"},{"id":"b","title":"Git branches"}]' | \
+  decision rank 'How do I prevent overselling?' --input - --id-field id --fields title \
+    --model jev-1.16.0 --allow-fields context.query,item.title \
+    --batch-size auto --concurrency auto --retries 0 --preview
+```
+
+- This plans **one request**, two candidates and two judgments. SDK: `client.previewRank(query, items, { fields: ['title'], idField: 'id', allowFields: ['context.query', 'item.title'], batchSize: 'auto', concurrency: 'auto', retries: 0 })`.
+- Both options are independent. Omitted values default to `1`; explicit numbers stay fixed. `--concurrency auto` alone never enables batching. Automatic ceilings (candidates per request / workers) are `30/4` up to 100 candidates, `50/8` for 101–300, and `100/16` above 300. Evaluation packs cases separately; the largest case sets the shared worker ceiling.
+- Check `schedule.batch_size`, `schedule.concurrency`, `schedule.effective_concurrency`, `requests.length` and each request's `indices`. Context and token budgets can split batches. `--rate-limit` limits starts per second and `--token-rate-limit` limits estimated input per second for native batches, including retries. Estimates are not measured tokens or a spending cap. Never assume account quotas.
+- Native batches require identical scalar bindings and an item field. No images or custom providers. Only shared context enters `body.state`; each `body.questions.qN.instructions.candidate` contains one candidate's approved fields. Never concatenate items, widen grants or insert private text into fixed questions. Recheck accuracy with representative examples.
+- On request failure, account for **every** member, not only `index` (the first). For batch distributions use `item_distributions` by original index. A batch-aware reader is required to replay `batch-v1` or `evaluation-batch-v1` evidence.
 
 ## Preview and authorize
 
@@ -78,7 +95,7 @@ printf '%s\n' '[{"id":"a","title":"Atomic stock updates"},{"id":"b","title":"Git
     --model jev-1.16.0 --allow-fields context.query,item.title --retries 0 --preview
 ```
 
-1. Review the query, candidates and generated summaries. `--fields` selects text; `--allow-fields` permits exact **state paths only**. Strings use `item.text`. `--id-field` stays local. `--return-fields` alone never sends data, but the same field can still be sent if separately selected and authorized.
+1. Review the query, candidates and generated summaries. `--fields` selects text; `--allow-fields` permits exact **bound input paths only**, including candidate fields moved into structured instructions. Strings use `item.text`. `--id-field` stays local. `--return-fields` alone never sends data, but the same field can still be sent if separately selected and authorized.
 2. Inspect both `body.state` and `body.questions` in each planned request. **The field grant does not filter question text or criteria.** Check options, score levels and labels used in generated questions too. Never paste private input into a question to bypass field restrictions.
 3. Images are experimental. Obtain separate approval for images and local file reads before preview. Require `--allow-images` alongside `--allow-fields` and `--allow-image-file` for each local file. Review approved images and metadata; the preview hides pixels. Do not fetch remote images.
 4. Summarize the target, fields and count without copying private preview values into chat or logs. Never inspect credential files, print secrets or ask for a key in chat. Let the user configure credentials in their own terminal.

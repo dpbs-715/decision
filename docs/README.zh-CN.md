@@ -6,7 +6,7 @@ Decision 帮助开发者和 AI Agent 把模型判断转化为可以在本地验�
 
 **模型负责判断，规则负责决策，调用方负责行动。** 你可以先问一个问题，再把验证过的判断标准和规则保存成一份可复用的 **Recipe**。
 
-> **Decision 1.0。** CLI 和 SDK 支持 [TypeSafe Jev](https://docs.typesafe.ai/) 文本判断和实验性图片输入。`--preview`、`simulate`、`test`、`replay`、`eval score` 和 `eval compare` 都可以离线使用。
+> **Decision 1.1。** CLI 和 SDK 支持 [TypeSafe Jev](https://docs.typesafe.ai/) 文本判断，可选原生批量判断与自动并发，还支持实验性图片输入。`--preview`、`simulate`、`test`、`replay`、`eval score` 和 `eval compare` 都可以离线使用。
 
 ## 安装
 
@@ -24,7 +24,7 @@ printf '%s\n' '"The search API takes eight seconds."' | \
 
 ## Agent 技能
 
-[Decision 技能](../skills/decision/SKILL.md)指导 Agent 离线测试规则、预览请求、按授权执行、回放和评估。兼容的 Agent 可通过本仓库中的 `.agents/skills/decision` 发现它。其他技能库可通过 vendor 固定 Git 版本，复制或同步完整的 `skills/decision/` 目录。CLI 需要单独安装，请在使用 Decision 的项目中运行，不要在 vendor 目录中运行。
+[Decision 技能](../skills/decision/SKILL.md)指导 Agent 离线测试规则、预览请求、按授权执行、回放和评估。兼容的 Agent 可通过本仓库中的 `.agents/skills/decision` 发现它。其他技能库可以从固定的 Git 版本复制或同步完整的 `skills/decision/` 目录，也可以从已安装的 1.1 及以上版本中复制 `node_modules/@decision-cli/decision/skills/decision/`。安装 npm 包不会自动注册技能。请在使用 Decision 的项目中运行 CLI，不要在技能目录中运行。
 
 ## 离线试用
 
@@ -213,11 +213,37 @@ pnpm -s decision run examples/knowledge-search --preview \
 ### 执行与回放
 
 - **真实调用可能产生费用。** 确认数据和目标后，才将 `--preview` 换为 `--execute`。CLI 在校验通过后才读取所选凭据。目标固定为 `https://api.typesafe.ai/v1/systemone`，禁止重定向。每次调用都会重新生成计划。
-- 每个在线判断都要显式绑定 `state`。只有同一对象上绑定完全相同的问题才共享请求。评分项需要 2～10 个有序 `levels`，从 `scale.min` 到 `scale.max` 每一级提供一个描述。适配器会把模型从零开始的分数加上 `scale.min`，不取整。预览不验证实际 Token 上限。
+- 每个在线判断都要显式绑定 `state`。默认只有同一对象上绑定完全相同的问题才共享请求。评分项需要 2～10 个有序 `levels`，从 `scale.min` 到 `scale.max` 每一级提供一个描述。适配器会把模型从零开始的分数加上 `scale.min`，不取整。预览不验证实际 Token 上限。
 - 默认严格模式下，发生请求失败就不交付最终决策。`--best-effort` 保留成功对象的原始序号并报告失败项，部分成功时退出码为 `3`。已确认未建立连接、明确限流或过载时，默认最多额外重试两次，`--retries 0` 可禁用。响应丢失不自动重试。
 - 先创建目录，再为执行命令加上 `--record records/search.jsonl` 或 `--record-dir records`。首个请求前会排他创建文件，已有文件不覆盖。证据包含 Recipe、ID、过滤前的判断和执行信息。请妥善保管，不要将密钥或业务样本写进 Recipe 或 ID。
 - `pnpm -s decision replay records/search.jsonl --recipe examples/knowledge-search` 无需凭据即可重新计算。省略 `--recipe` 时使用原定义。允许调整阈值、指标、排序和限量，但不能更改判断项。回放不恢复本地回传字段。
 - `replay` 默认要求原任务成功。指定 `--allow-partial` 后，可从中断或部分失败的任务中复用已验证的成功项，报告缺失序号并以 `3` 退出，不补调模型。文件被截断、校验失败、ID 或序号冲突时，即使开启部分回放也会拒绝。
+
+### Jev 原生批量判断
+
+`--batch-size`（SDK：`batchSize`）指定**每次请求最多容纳多少个候选**，不限制返回结果数。省略或设为 `1` 时沿用逐条请求格式，设为 `auto` 或大于 1 的整数时启用原生批量判断。下面的例子会为 3 个候选生成 3 个判断，合并为 1 次请求：
+
+```sh
+pnpm -s decision run examples/knowledge-search --preview \
+  --input examples/knowledge-search/input.json --model jev-1.16.0 \
+  --id-field id --return-fields path --batch-size auto --concurrency auto \
+  --allow-fields context.query,item.title,item.summary --retries 0
+```
+
+两个选项**独立生效**，默认值都是 `1`。可以只为其中一个指定数字。例如，`--batch-size auto --concurrency 2` 会自动分批，同时最多执行两批。只传 `--concurrency auto` 不会改变请求结构。
+
+| 单个输入的候选数 | `--batch-size auto` | `--concurrency auto` |
+| ---: | ---: | ---: |
+| 1～100 | 30 | 4 |
+| 101～300 | 50 | 8 |
+| 301 及以上 | 100 | 16 |
+
+这些是上限，不保证耗时或费用。预览中的 `schedule.batch_size`（仅原生批量模式）和 `schedule.concurrency` 是选定的上限。`schedule.effective_concurrency` 是分批后可同时工作的任务数，实际启动还受速率限制。例如，300 条短文本每批 50 条，共 6 批，并发上限虽为 8，实际最多只需 6 个任务。评估按每个用例的候选数独立分批，预览显示最大用例的批量上限，所有用例共享按最大用例选定的并发上限。
+
+- `rank`、其他快捷命令、`ask`、`run` 和在线评估都可以启用批量模式。所有判断的绑定必须完全相同（包括别名），至少要绑定一个候选字段。暂不支持图片和自定义 Provider。不兼容时会在执行前报错，不会自动改为更多次逐条请求。不同评估用例独立分批。
+- 只有授权的上下文字段进入 `body.state`。每个 `body.questions.qN.instructions` 包含固定问题 `question` 和**单个**候选的授权字段 `candidate`，不会自动加入 ID 和本地回传字段。不要选用路径字段，也不要把私人路径写进获准外发的文本。预览时应同时检查 State 和问题。候选所处的位置变了，模型判断也可能变化，上线前请复测准确率。
+- Decision 用请求 JSON 的 UTF-8 字节数保守估算输入 Token（`estimated_tokens`），计入判断标准、重复字段和共享上下文。每次请求按 64,000、每个问题连同上下文按 32,000 控制，按完整候选拆批。单个候选也放不下时，预检失败，不截断。这**不是**分词器实测值，也不能保证费用。原生批量模式还可以用 `--token-rate-limit N`（SDK：`tokenRateLimit`）限制单次请求及任意连续一秒内的估算输入量，重试也计入。请根据账号限额同时配置它和 `--rate-limit`，Decision 不会自动查询配额。
+- 预览的 `total`、`judgment_count`、`requests.length` 分别统计候选、计划判断和计划请求。执行时依次统计候选、通过校验的回答和已发起的请求。`index` 是批内首个序号，`indices` 列出全批序号。每个请求的 `attempts` 和 `usage` 只统计一次，`item_distributions` 按原始序号和判断名保存分布。缺失或无效回答会让整个请求失败。仍逐项计算决策、记录证据，再统一稳定排序和限量。请求减少不保证 Token 用量、费用或耗时下降。
 
 ### 批量执行与 JSONL
 
@@ -231,9 +257,9 @@ pnpm -s decision check 'Does this report describe a slow response?' \
   --best-effort --format jsonl --stream --order input
 ```
 
-预览只返回一份计划。执行时，`--concurrency` 指定同时处理的对象数（1～32，默认 1）。`--rate-limit` 按每秒请求数限制启动速度，重试也计入。单次尝试默认超时 10 秒。可选的总时限覆盖整个执行过程，包括排队和重试等待。时间单位支持 `ms`、`s` 和 `m`。
+预览只返回一份计划。执行时，`--concurrency` 指定同时处理的对象数（原生批量模式下是批次数，1～32，默认 1）。`--rate-limit` 按每秒请求数限制启动速度，重试也计入。单次尝试默认超时 10 秒。可选的总时限覆盖整个执行过程，包括排队和重试等待。时间单位支持 `ms`、`s` 和 `m`。
 
-只用 `--format jsonl` 会等任务结束后再输出。加上 `--stream --best-effort` 后，每个完成的对象输出一条 `item`，最后输出一条 `summary`。默认按完成顺序输出，`--order input` 会等待前面的对象。待输出的对象数不超过并发数。排序和分组限量需要全量结果，因此 `rank` 和带这些设置的 Recipe 不支持流式输出。首个请求前仍会完整校验所有输入。
+只用 `--format jsonl` 会等任务结束后再输出。加上 `--stream --best-effort` 后，每个完成的对象输出一条 `item`，最后输出一条 `summary`。默认按完成顺序输出，`--order input` 会等待前面的对象。每个并发任务最多保留一批待输出的对象，输出完成后再处理下一批。排序和分组限量需要全量结果，因此 `rank` 和带这些设置的 Recipe 不支持流式输出。首个请求前仍会完整校验所有输入。
 
 第一次按 Ctrl+C 会取消在途任务并收尾记录，退出码为 `130`；第二次强制退出。达到总时限时退出码为 `5`。本地取消不保证远端已停止处理或免除费用。
 
@@ -269,7 +295,8 @@ import { Client } from '@decision-cli/decision';
 const client = new Client({ model: 'jev-1.16.0' });
 const plan = client.previewRank('How do I prevent overselling?', [
   { id: 'A', title: 'Atomic stock updates', path: 'notes/stock.md' },
-], { fields: ['title'], idField: 'id', allowFields: ['context.query', 'item.title'] });
+], { fields: ['title'], idField: 'id', allowFields: ['context.query', 'item.title'],
+  batchSize: 'auto', concurrency: 'auto', retries: 0 });
 if (plan.status === 'success') console.log(plan.requests.length); // 1
 ```
 
@@ -422,7 +449,7 @@ SDK 使用 `exportRecipe({ command: 'check', question: 'Does the issue describe 
 | SDK | 公开 ESM 导出和 TypeScript 类型跟随 npm 包版本。请从 `@decision-cli/decision` 导入，不要依赖 `dist` 内部路径。根据 `status` 判断结果类型后再读取相应字段。 |
 | CLI | JSON 和 JSONL 跟随包版本。程序读取 stdout，兼容新增的输出字段，根据 `status` 和 `error.code` 处理结果，不解析英文消息。JSONL 执行输出 `item` 记录，最后是 `summary`；缺少汇总的流不完整。帮助、版本、表格和文本面向人阅读。 |
 | Recipe | `schema_version: '1'` 表示格式版本，`version` 是作者维护的业务版本。包内 Schema 的导入路径为 `@decision-cli/decision/schemas/recipe.v1.json`。 |
-| 执行证据 | 普通运行的头部版本为数字 `version: 1`，评估为 `version: 'evaluation-v1'`，请使用相应的读取入口。旧版普通 v1 未声明 Provider 时按 TypeSafe 处理。即使部分回放也要保留 JSONL 原始字节和末尾换行。 |
+| 执行证据 | 普通运行的头部版本为数字 `version: 1`，评估为 `version: 'evaluation-v1'`。原生批量模式分别使用 `'batch-v1'` 和 `'evaluation-batch-v1'`，需要使用支持批量模式的版本读取。旧版普通 v1 未声明 Provider 时按 TypeSafe 处理。即使部分回放也要保留 JSONL 原始字节和末尾换行。 |
 | Prediction 与 Gold | v1 采用上文的严格记录格式，不逐行添加版本字段。ID 必须稳定且唯一。不要编造缺失字段、分数或输入指纹。 |
 | 评估 | 数据集、评分和对比报告均使用 `schema_version: '1'`。用完整报告对比，保持数据集划分、输入、答案和指标定义一致。评估执行成功不等于质量验收通过。 |
 

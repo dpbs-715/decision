@@ -6,7 +6,7 @@ Decision helps developers and AI agents turn model judgments into decisions they
 
 **The model makes a judgment. Your rules decide what it means. Your application takes action.** Start with a single question, then save the criteria and rules you trust in a reusable **Recipe**.
 
-> **Decision 1.0.** The CLI and SDK support [TypeSafe Jev](https://docs.typesafe.ai/) text judgments and experimental image inputs. `--preview`, `simulate`, `test`, `replay`, `eval score`, and `eval compare` work offline.
+> **Decision 1.1.** The CLI and SDK support [TypeSafe Jev](https://docs.typesafe.ai/) text judgments with optional native batching and automatic concurrency, plus experimental image inputs. `--preview`, `simulate`, `test`, `replay`, `eval score`, and `eval compare` work offline.
 
 ## Install
 
@@ -24,7 +24,7 @@ For the SDK, install `npm install @decision-cli/decision` in your project. The e
 
 ## Agent skill
 
-The [Decision skill](./skills/decision/SKILL.md) guides agents through offline rule tests, request previews, authorized execution, replay and evaluation. Compatible agents can discover it in this checkout via `.agents/skills/decision`. To vendor it elsewhere, copy or sync the entire `skills/decision/` directory from a pinned Git revision. Install the CLI separately and run it from your project, not the vendor directory.
+The [Decision skill](./skills/decision/SKILL.md) guides agents through offline rule tests, request previews, authorized execution, replay and evaluation. Compatible agents can discover it in this checkout via `.agents/skills/decision`. To vendor it elsewhere, copy or sync the entire `skills/decision/` directory from a pinned Git revision or from `node_modules/@decision-cli/decision/skills/decision/` in an installed 1.1+ package. The package does not register the skill automatically. Run the CLI from your project, not the vendor directory.
 
 ## Try it offline
 
@@ -213,11 +213,37 @@ pnpm -s decision run examples/knowledge-search --preview \
 ### Execution and replay
 
 - **Live calls can incur charges.** Only replace `--preview` with `--execute` after reviewing the data and target. The CLI resolves the selected credential after validation. The destination is fixed to `https://api.typesafe.ai/v1/systemone`; redirects are disabled. The plan is rebuilt on every invocation.
-- Each live judgment needs explicit `state` bindings. Questions share a request only for identical bindings on one item. Scores need 2–10 ordered `levels` with one description per unit from `scale.min` to `scale.max`. The adapter adds `scale.min` to the zero-based score without rounding. Token limits are not verified during preview.
+- Each live judgment needs explicit `state` bindings. By default, questions share a request only for identical bindings on one item. Scores need 2–10 ordered `levels` with one description per unit from `scale.min` to `scale.max`. The adapter adds `scale.min` to the zero-based score without rounding. Token limits are not verified during preview.
 - Strict mode withholds final decisions on a failed request. `--best-effort` returns successful items with original indices and reports failures (exit `3` for partial success). `--retries 0` disables the default two extra attempts for confirmed connection failures and explicit throttling or overload. A lost response is not retried.
 - For an execution, add `--record records/search.jsonl` or `--record-dir records` after creating the directory. Files are created exclusively before the first request. The record includes the Recipe, IDs, judgments before filtering, and execution metadata. Keep it private; never embed secrets or sample data in a Recipe or ID.
 - `pnpm -s decision replay records/search.jsonl --recipe examples/knowledge-search` recalculates decisions without credentials. Omit `--recipe` to use the recorded definition. You may change thresholds, metrics, sorting, or limits, but not the judgments. Replay does not restore local return fields.
 - `replay` requires a successful run by default. `--allow-partial` reuses verified successes from an interrupted or partially failed run, reports missing indices, and exits `3`. It never calls a model. Truncated files, failed checksums, and conflicting IDs or indices are rejected even in partial mode.
+
+### Native Jev batches
+
+`--batch-size` (SDK: `batchSize`) sets an **upper bound on candidates per request**, not an output limit. Omit it or use `1` for the original per-item wire format. Set it to `auto` or an integer greater than one to enable native batches. This example plans one request, three candidates and three judgments:
+
+```sh
+pnpm -s decision run examples/knowledge-search --preview \
+  --input examples/knowledge-search/input.json --model jev-1.16.0 \
+  --id-field id --return-fields path --batch-size auto --concurrency auto \
+  --allow-fields context.query,item.title,item.summary --retries 0
+```
+
+The options are **independent**. Both default to `1`. A numeric setting overrides only its own dimension. For example, `--batch-size auto --concurrency 2` keeps at most two batches in flight. `--concurrency auto` alone never changes the request layout.
+
+| Candidates per input | `--batch-size auto` | `--concurrency auto` |
+| ---: | ---: | ---: |
+| 1–100 | 30 | 4 |
+| 101–300 | 50 | 8 |
+| 301+ | 100 | 16 |
+
+These are ceilings, not performance or cost guarantees. Preview `schedule.batch_size` (native batches only) and `schedule.concurrency` for the resolved limits. `schedule.effective_concurrency` shows the available workers after packing, before rate limits. For example, 300 short items can fit in six batches of 50, so only six of eight workers are needed. Evaluation chooses batch sizes independently per case and uses the largest case for the reported batch ceiling and shared worker limit.
+
+- Use with `rank`, other shortcuts, `ask`, `run` or live evaluation. All judgments must have identical bindings (including aliases), at least one item field, and no images. Custom providers are not supported. Incompatible plans fail before execution instead of silently issuing more requests. Each evaluation case gets its own batches.
+- Only approved context bindings enter `body.state`. Each `body.questions.qN.instructions` contains the fixed `question` and **one** `candidate` with approved item bindings. IDs and local return fields are not added. Do not select path fields or embed private paths in approved text. Inspect both state and questions; changing where the candidate appears can change model answers. Recheck accuracy before rollout.
+- Decision packs whole candidates using UTF-8 JSON bytes as a conservative input token estimate (`estimated_tokens`), including criteria, repeated fields and shared context. It splits at 64,000 per request or 32,000 per question including context. A single candidate that cannot fit fails preflight, without truncation. These are **not** tokenizer counts or a cost guarantee. For native batches, `--token-rate-limit N` (SDK: `tokenRateLimit`) further caps each request and estimated input over a rolling second, including retries. Set this and `--rate-limit` for your account; Decision does not discover quotas.
+- Preview `total`, `judgment_count` and `requests.length` count inputs, planned judgments and planned requests. On execution they count inputs, validated answers and started requests. `index` is the first index, `indices` lists all batch members. Count `attempts` and `usage` once per request; `item_distributions` is keyed by original index and judgment. A missing or invalid answer fails the entire request. Decisions, stable sorting, limits and evidence remain per item. Fewer requests do not guarantee lower token usage, price or latency.
 
 ### Batch execution and JSONL
 
@@ -231,9 +257,9 @@ pnpm -s decision check 'Does this report describe a slow response?' \
   --best-effort --format jsonl --stream --order input
 ```
 
-Preview returns a single plan. During execution, `--concurrency` sets the number of items processed at once (1–32, default 1). `--rate-limit` spaces request starts per second, including retries. The per-attempt timeout defaults to 10 seconds. An optional deadline covers the entire execution, including queues and retry delays. Durations use `ms`, `s`, or `m`.
+Preview returns a single plan. During execution, `--concurrency` sets the number of items (or native batches) processed at once (1–32, default 1). `--rate-limit` spaces request starts per second, including retries. The per-attempt timeout defaults to 10 seconds. An optional deadline covers the entire execution, including queues and retry delays. Durations use `ms`, `s`, or `m`.
 
-`--format jsonl` alone renders results after processing. Add `--stream --best-effort` to receive one `item` per completed input followed by a `summary`. Streaming defaults to completion order; `--order input` waits for earlier items. The number of pending deliveries is bounded by concurrency. Sorting and group limits require the full result, so `rank` and Recipes with those settings cannot stream. Inputs are still validated in full before the first request.
+`--format jsonl` alone renders results after processing. Add `--stream --best-effort` to receive one `item` per completed input followed by a `summary`. Streaming defaults to completion order; `--order input` waits for earlier items. Each worker holds at most one batch until delivery finishes. Sorting and group limits require the full result, so `rank` and Recipes with those settings cannot stream. Inputs are still validated in full before the first request.
 
 The first Ctrl+C cancels outstanding work and closes the record (exit `130`); a second forces exit. A total deadline exits `5`. Cancellation cannot guarantee that the server stopped processing a request or waived its charge.
 
@@ -269,7 +295,8 @@ import { Client } from '@decision-cli/decision';
 const client = new Client({ model: 'jev-1.16.0' });
 const plan = client.previewRank('How do I prevent overselling?', [
   { id: 'A', title: 'Atomic stock updates', path: 'notes/stock.md' },
-], { fields: ['title'], idField: 'id', allowFields: ['context.query', 'item.title'] });
+], { fields: ['title'], idField: 'id', allowFields: ['context.query', 'item.title'],
+  batchSize: 'auto', concurrency: 'auto', retries: 0 });
 if (plan.status === 'success') console.log(plan.requests.length); // 1
 ```
 
@@ -422,7 +449,7 @@ Check `decision --version` (or `-v`) for the installed package version. Pin an e
 | SDK | Public ESM exports and TypeScript types follow the npm package version. Import from `@decision-cli/decision`, not internal `dist` paths. Check the result's `status` before reading its fields. |
 | CLI | JSON and JSONL follow the package version. Read stdout, allow additional output fields and match `status` and `error.code`, not English messages. JSONL execution emits `item` records and a final `summary`; a stream without a summary is incomplete. Help, version, table and text are for humans. |
 | Recipe | `schema_version: '1'` is the format. `version` is the author's business revision. The schema is exported at `@decision-cli/decision/schemas/recipe.v1.json`. |
-| Evidence | Ordinary runs use numeric header `version: 1`; evaluation uses `version: 'evaluation-v1'`. Use the matching reader. Old ordinary v1 files without a provider mean TypeSafe. Keep the original JSONL bytes and final newline, including for partial replay. |
+| Evidence | Ordinary runs use numeric header `version: 1`; evaluation uses `version: 'evaluation-v1'`. Native batches use `'batch-v1'` and `'evaluation-batch-v1'` respectively and require a batch-aware reader. Old ordinary v1 files without a provider mean TypeSafe. Keep the original JSONL bytes and final newline, including for partial replay. |
 | Prediction and Gold | v1 is the strict record format described above, without a per-row version key. Keep IDs stable and unique. Do not invent missing fields, scores or input fingerprints. |
 | Evaluation | Datasets, score reports and comparison reports use `schema_version: '1'`. Compare intact scores using the same split, inputs, answers and metric definitions. A successful evaluation is not necessarily a passing gate. |
 

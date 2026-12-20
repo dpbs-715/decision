@@ -12,6 +12,13 @@ assert.equal(exported.status, 'success');
 const recipe: Recipe = exported.recipe;
 const input = { items: [{ text: 'synthetic input' }] };
 const options: RunOptions = { allowFields: ['item.text'] };
+const automatic: RunOptions = { ...options, batchSize: 'auto', concurrency: 'auto' };
+const planned = new Client({ model: 'jev-1.16.0' }).preview(recipe, { items: Array(101).fill(input.items[0]) }, automatic);
+assert.equal(planned.status, 'success');
+assert.equal(planned.schedule.batch_size, 50);
+assert.equal(planned.schedule.concurrency, 8);
+assert.equal(planned.schedule.effective_concurrency, 3);
+assert.deepEqual(planned.requests.map(r => r.indices?.length), [50, 50, 1]);
 let requests = 0;
 const provider: Provider = {
   name: 'fixture', models: ['demo'], capabilities: ['probability'],

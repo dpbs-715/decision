@@ -15,10 +15,11 @@ function files(root) {
 }
 
 const schema = 'schemas/recipe.v1.json';
+const docs = ['docs/README.zh-CN.md', 'skills/decision/SKILL.md'];
 const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
 export const manifest = read('package.json');
 assert.deepEqual(manifest.files.toSorted(), [
-  'dist/src/**/*.js', 'dist/src/**/*.d.ts', `dist/${schema}`, 'docs/README.zh-CN.md',
+  'dist/src/**/*.js', 'dist/src/**/*.d.ts', `dist/${schema}`, ...docs,
 ].sort(), 'Review changes to the package allowlist before packing.');
 
 const outputs = new Set([`dist/${schema}`]);
@@ -32,4 +33,4 @@ const actual = new Set(files('dist'));
 for (const file of actual) if (!outputs.has(file)) throw new Error(`Unexpected build output: ${file}. Inspect it before packing.`);
 for (const file of outputs) if (!actual.has(file)) throw new Error(`Missing build output: ${file}`);
 assert.deepEqual(read(`dist/${schema}`), read(schema), 'The compiled Recipe schema is stale.');
-export const packageFiles = ['package.json', 'LICENSE', 'README.md', 'docs/README.zh-CN.md', ...outputs].sort();
+export const packageFiles = ['package.json', 'LICENSE', 'README.md', ...docs, ...outputs].sort();
