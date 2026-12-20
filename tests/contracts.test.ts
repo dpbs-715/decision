@@ -20,6 +20,24 @@ test('version identifies the package without a model, config or extra stdout', (
   assert.equal(cli(['run', '--version']).status, 2);
 });
 
+test('lightweight CLI paths work without importing unrelated command dependencies', () => {
+  const hook = `import { registerHooks } from 'node:module';
+    registerHooks({ resolve(name, context, next) {
+      if (['string-width', './evaluation.ts', '../recipes/registry.ts', '../runtime/execute.ts', './offline.ts'].includes(name)
+          || (process.argv[2] !== 'rank' && (name === '@typesafe-ai/sdk' || name.startsWith('ajv/')))) {
+        throw new Error('Unneeded dependency: ' + name);
+      }
+      return next(name, context);
+    }});`;
+  for (const args of [['--version'], ['--help'], ['profile', 'list'], ['rank', 'test', '--input', '-', '--model', 'jev-1.16.0',
+    '--preview', '--allow-fields', 'context.query,item.text', '--batch-size', '2']]) {
+    const child = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(hook)}`, 'src/cli/index.ts', ...args],
+      { encoding: 'utf8', env: { HOME: join(tmpdir(), 'decision-empty-' + process.pid) }, input: '["A", "B"]' });
+    assert.equal(child.status, 0, child.stderr || child.stdout);
+    if (args[0] === 'rank') assert.equal(JSON.parse(child.stdout).requests.length, 1);
+  }
+});
+
 test('both READMEs keep identical examples, working local links and documented CLI options', () => {
   const help = cli(['--help']);
   assert.equal(help.status, 0);

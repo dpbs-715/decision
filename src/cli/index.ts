@@ -2,11 +2,6 @@
 import { readFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { failure } from '../core/result.ts';
-import { offline } from './offline.ts';
-import { evaluateCommand } from './evaluation.ts';
-import { recipeCommand } from './recipes.ts';
-import { isLiveCommand, live } from './live.ts';
-import { authCommand, profileCommand } from './settings.ts';
 
 const usage = `Usage:
   decision --help | -h
@@ -94,11 +89,14 @@ Only --execute can call TypeSafe. A credential never grants permission to send f
   --retries <0|1|2>      Extra attempts for safe failures only (default: 2)`;
 
 async function dispatch(args: string[]) {
-  if (args[0] === 'eval') return evaluateCommand(args.slice(1));
-  if (args[0] === 'recipe') return recipeCommand(args.slice(1));
-  if (args[0] === 'auth') return authCommand(args.slice(1));
-  if (args[0] === 'profile') return profileCommand(args.slice(1));
-  return isLiveCommand(args[0]) ? live(args) : offline(args);
+  switch (args[0]) {
+    case 'eval': return (await import('./evaluation.ts')).evaluateCommand(args.slice(1));
+    case 'recipe': return (await import('./recipes.ts')).recipeCommand(args.slice(1));
+    case 'auth': return (await import('./settings.ts')).authCommand(args.slice(1));
+    case 'profile': return (await import('./settings.ts')).profileCommand(args.slice(1));
+    case 'simulate': case 'test': case 'replay': return (await import('./offline.ts')).offline(args);
+    default: return (await import('./live.ts')).live(args);
+  }
 }
 
 // A closed pipe also emits an error event after the write callback rejects.

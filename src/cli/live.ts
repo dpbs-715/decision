@@ -1,21 +1,17 @@
 import { parseArgs } from 'node:util';
 import { discoverProject, type Project } from '../config/project.ts';
-import { resolveRecipe } from '../recipes/registry.ts';
 import { failure, type Failure } from '../core/result.ts';
-import { execute } from '../runtime/execute.ts';
 import { planRun, preview, type Plan } from '../runtime/plan.ts';
 import { askDefinition, planAsk, planShortcut, shortcutDefinition, shortcuts, type QuestionOptions, type Shortcut } from '../runtime/shortcuts.ts';
 import type { ClientConfig, RunOptions } from '../runtime/types.ts';
 import { isRow, own } from '../security/fields.ts';
 import { loadDocument } from './documents.ts';
-import { writeRecipe } from './export.ts';
 import { executionFlags, executionSettings, flag, list, text, withInterrupt } from './execution.ts';
 import { renderJsonl, writeLine } from './output.ts';
-import { present } from './human.ts';
 
 type Command = 'run' | 'ask' | Shortcut;
 const commands = new Set<string>(['run', 'ask', ...shortcuts]);
-export function isLiveCommand(name?: string): name is Command {
+function isLiveCommand(name?: string): name is Command {
   return name !== undefined && commands.has(name);
 }
 
@@ -65,12 +61,12 @@ function readCriteria(command: Command, args: Values): Criteria | Failure {
   return {};
 }
 
-function prepare(command: Command, subject: string, values: Values & { input?: string[] },
-  config: ClientConfig, request: RunOptions, project: Project): Plan {
+async function prepare(command: Command, subject: string, values: Values & { input?: string[] },
+  config: ClientConfig, request: RunOptions, project: Project): Promise<Plan> {
   const path = values.input![0]!;
   if (command === 'run' || command === 'ask') {
     if (subject === '-') return failure('INVALID_ARGUMENTS', 'Specify a definition file and use stdin only for the input.');
-    const definition = command === 'run' ? resolveRecipe(subject, project) : loadDocument(subject);
+    const definition = command === 'run' ? (await import('../recipes/registry.ts')).resolveRecipe(subject, project) : loadDocument(subject);
     if (definition.status === 'failed') return definition;
     const input = loadDocument(path);
     if (input.status === 'failed') return input;
@@ -100,16 +96,17 @@ function definitionOptions(command: Shortcut, values: Values): QuestionOptions |
   return options;
 }
 
-function exportCommand(command: Command, subject: string, values: Values & ReturnType<typeof parse>['values'], path: string) {
+async function exportCommand(command: Command, subject: string, values: Values & ReturnType<typeof parse>['values'], path: string) {
   const allowed = new Set<string>(['export-recipe', ...flags[command]]);
   if (command === 'run') allowed.add('project');
   if (Object.keys(values).some((key) => !allowed.has(key))) {
     return failure('INVALID_ARGUMENTS', 'Export accepts only definition options, not inputs, permissions or execution settings.');
   }
+  const { writeRecipe } = await import('./export.ts');
   if (command === 'run') {
     const project = discoverProject(values.project?.[0]);
     if ('error' in project) return project;
-    const source = resolveRecipe(subject, project);
+    const source = (await import('../recipes/registry.ts')).resolveRecipe(subject, project);
     return source.status === 'failed' ? source : writeRecipe(source.value, path);
   }
   if (command === 'ask') {
@@ -149,6 +146,8 @@ export async function live(args: string[]) {
       (order !== undefined && (!values.stream || (order !== 'completion' && order !== 'input')))) {
     return failure('INVALID_ARGUMENTS', 'Use json, jsonl, table or text. Streaming requires --format jsonl --best-effort, with optional --order input|completion.');
   }
+  const present: typeof import('./human.ts').present = format === 'text' || format === 'table'
+    ? (await import('./human.ts')).present : (result) => result;
   const settings = executionSettings(values);
   if ('error' in settings) return present(settings, format);
   const { config, project, controller, request } = settings;
@@ -157,8 +156,9 @@ export async function live(args: string[]) {
   if (order) request.order = order;
   if (values['return-fields']) request.returnFields = list(values['return-fields'][0]!);
   if (values['id-field']) request.idField = values['id-field'][0]!;
-  const plan = prepare(command, positionals[0] ?? '', values, config, request, project);
+  const plan = await prepare(command, positionals[0] ?? '', values, config, request, project);
   if (values.preview) return present(preview(plan), format);
+  const { execute } = await import('../runtime/execute.ts');
   return withInterrupt(controller, async () => {
     const result = await execute(plan);
     return format === 'jsonl' ? await renderJsonl(result, Boolean(values.stream)) : present(result, format);
